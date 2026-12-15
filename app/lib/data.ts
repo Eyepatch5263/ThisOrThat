@@ -1,15 +1,26 @@
 import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
-import { and, asc, count, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import * as schema from "../../drizzle/schema";
 import { argumentReactions, debateArguments, questionSubmissions, settleVotes, todayQuestions } from "../../drizzle/schema";
 
-export async function getTodayQuestions() {
+export async function archiveExpiredTodayQuestions() {
   const db = await getDb();
+  const todayStart = new Date(`${utcEdition()}T00:00:00.000Z`);
+  await db
+    .update(todayQuestions)
+    .set({ active: false })
+    .where(and(eq(todayQuestions.active, true), lt(todayQuestions.createdAt, todayStart)));
+}
+
+export async function getTodayQuestions() {
+  await archiveExpiredTodayQuestions();
+  const db = await getDb();
+  const todayStart = new Date(`${utcEdition()}T00:00:00.000Z`);
   const rows = await db
     .select()
     .from(todayQuestions)
-    .where(eq(todayQuestions.active, true))
+    .where(and(eq(todayQuestions.active, true), gte(todayQuestions.createdAt, todayStart)))
     .orderBy(desc(todayQuestions.id))
     .limit(4);
   return rows.map((row, index) => ({
@@ -24,6 +35,7 @@ export async function getTodayQuestions() {
 }
 
 export async function listAllTodayQuestions() {
+  await archiveExpiredTodayQuestions();
   const db = await getDb();
   return db.select().from(todayQuestions).orderBy(desc(todayQuestions.createdAt), desc(todayQuestions.id));
 }
@@ -51,7 +63,11 @@ export async function addTodayQuestion(input: {
 
 export async function setTodayQuestionActive(id: number, active: boolean) {
   const db = await getDb();
-  const [row] = await db.update(todayQuestions).set({ active }).where(eq(todayQuestions.id, id)).returning();
+  const [row] = await db
+    .update(todayQuestions)
+    .set(active ? { active: true, createdAt: new Date() } : { active: false })
+    .where(eq(todayQuestions.id, id))
+    .returning();
   return row ?? null;
 }
 
@@ -78,10 +94,11 @@ export async function isValidPollSlug(slug: string) {
   if (todayMatch) {
     const id = Number(todayMatch[1]);
     const db = await getDb();
+    const todayStart = new Date(`${utcEdition()}T00:00:00.000Z`);
     const rows = await db
       .select({ id: todayQuestions.id })
       .from(todayQuestions)
-      .where(and(eq(todayQuestions.id, id), eq(todayQuestions.active, true)))
+      .where(and(eq(todayQuestions.id, id), eq(todayQuestions.active, true), gte(todayQuestions.createdAt, todayStart)))
       .limit(1);
     return rows.length > 0;
   }
