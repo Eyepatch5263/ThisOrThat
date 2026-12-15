@@ -7,7 +7,11 @@ export const metadata: Metadata = {
   title: "This or That — What’s your take?",
   description: "Four questions. Two sides. Endless conversations. Vote, debate, settle.",
   applicationName: "This or That",
-  icons: { icon: "/icon.png", apple: "/icon.png" },
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    shortcut: "/icon.svg",
+    apple: "/icon.svg",
+  },
   keywords: ["polls", "debates", "opinions", "community"],
 };
 
