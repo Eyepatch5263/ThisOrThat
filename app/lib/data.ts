@@ -1,5 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { drizzle } from "drizzle-orm/d1";
+import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy";
+import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import { and, asc, count, desc, eq, gte } from "drizzle-orm";
 import * as schema from "../../drizzle/schema";
 import { debateArguments, questionSubmissions, settleVotes } from "../../drizzle/schema";
@@ -59,9 +61,68 @@ export async function getArguments(slug: string, edition: string) {
 
 export function utcEdition() { return new Date().toISOString().slice(0, 10); }
 export function participantId(cookieValue?: string) { return cookieValue && /^[0-9a-f-]{36}$/i.test(cookieValue) ? cookieValue : crypto.randomUUID(); }
-export async function getDb() {
-  const { env } = await getCloudflareContext({ async: true });
-  return drizzle(env.this_or_that_db, { schema });
+const DEFAULT_D1_DATABASE_ID = "4a916a35-37b3-4618-b9fe-a031488c3d28";
+
+type D1RawResponse = {
+  success: boolean;
+  errors?: Array<{ message?: string }>;
+  result?: Array<{ success?: boolean; results?: { rows?: unknown[][] } }>;
+};
+
+function createD1HttpDb(accountId: string, apiToken: string, databaseId: string) {
+  return drizzleProxy(
+    async (sql, params, method) => {
+      const response = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}/raw`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            sql,
+            params: params.map((p) => (p instanceof Date ? p.getTime() : p)),
+          }),
+          cache: "no-store",
+        },
+      );
+      const data = (await response.json()) as D1RawResponse;
+      if (!response.ok || !data.success) {
+        const msg = data.errors?.[0]?.message || `D1 HTTP query failed (${response.status})`;
+        throw new Error(msg);
+      }
+      const rawRows = data.result?.[0]?.results?.rows ?? [];
+      if (method === "get") {
+        return { rows: (rawRows[0] ?? undefined) as unknown as unknown[] };
+      }
+      if (method === "run") {
+        return { rows: [] };
+      }
+      return { rows: rawRows };
+    },
+    { schema },
+  );
+}
+
+export async function getDb(): Promise<BaseSQLiteDatabase<"async", unknown, typeof schema>> {
+  try {
+    const { env } = await getCloudflareContext({ async: true });
+    if (env?.this_or_that_db) {
+      return drizzle(env.this_or_that_db, { schema });
+    }
+  } catch {
+    // Not running in a Cloudflare Workers / OpenNext context (e.g., Vercel).
+  }
+
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+  const databaseId = process.env.CLOUDFLARE_D1_DATABASE_ID || DEFAULT_D1_DATABASE_ID;
+  if (accountId && apiToken) {
+    return createD1HttpDb(accountId, apiToken, databaseId);
+  }
+
+  throw new Error("D1 binding unavailable and CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN are not set.");
 }
 export async function getTotals(slug: string, edition: string) {
   const db = await getDb();
