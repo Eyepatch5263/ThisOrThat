@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Show, SignInButton, useAuth, useUser } from "@clerk/nextjs";
 import { Check, RotateCcw, ShieldCheck, X } from "lucide-react";
+import ArcWork from "./Loader";
 
 type SubmissionStatus = "pending" | "approved" | "rejected";
 type Submission = {
@@ -118,6 +119,13 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
         </div>
 
         {error && <div className="admin-card"><p>{error}</p></div>}
+
+        {loading && submissions.length === 0 && (
+          <div className="loader-box">
+            <ArcWork size={64} color="#e65e36" label="Loading submissions" />
+            <span>Loading submissions…</span>
+          </div>
+        )}
 
         {!error && !loading && visible.length === 0 && (
           <div className="admin-card"><p>No {filter === "all" ? "" : `${filter} `}submissions yet.</p></div>
