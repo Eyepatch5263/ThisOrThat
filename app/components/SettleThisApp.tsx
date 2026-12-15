@@ -26,6 +26,11 @@ export default function Home({ initialPath = "/" }: { initialPath?: string }) {
   const [rationale, setRationale] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [formQuestion, setFormQuestion] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [contactSubject, setContactSubject] = useState("");
+  const [contactMessage, setContactMessage] = useState("");
+  const [contactSending, setContactSending] = useState(false);
+  const [contactSent, setContactSent] = useState(false);
   const [localVotes, setLocalVotes] = useState<Record<string, string>>({});
   const [upvotes, setUpvotes] = useState<Record<number, boolean>>({});
   const [dailyCount, setDailyCount] = useState(0);
@@ -104,7 +109,52 @@ export default function Home({ initialPath = "/" }: { initialPath?: string }) {
     if (active === "/submit") return <><section className="subhero"><span className="eyebrow">COMMUNITY QUESTION BOX</span><h1>What should we<br /><em>settle next?</em></h1><p>Great questions make room for thoughtful disagreement. Share one that’s on your mind.</p></section><form className="submit-form" onSubmit={async e => { e.preventDefault(); if (formQuestion.trim().length >= 12) { try { const r = await fetch("/api/v1/submissions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: formQuestion, category: formCategory, rationale }) }); const d = await r.json() as ApiResponse; if (!r.ok) throw new Error(d.error || "Submission could not be saved"); setSubmitted(true); setFormQuestion(""); setRationale(""); tell("Question sent for editorial review. It won’t publish automatically.") } catch (err) { tell(err instanceof Error ? err.message : "Submission failed. Please try again.") } } }}><label>Your question <span>12–140 characters</span><input required minLength={12} maxLength={140} value={formQuestion} onChange={e => setFormQuestion(e.target.value)} placeholder="Should people be allowed to use phones during movies?" /></label><label>Category<select value={formCategory} onChange={e => setFormCategory(e.target.value)}><option>Relationships</option><option>Food</option><option>Entertainment</option><option>Lifestyle</option><option>Work</option><option>Technology</option><option>Social norms</option><option>Education</option></select></label><label>Why is this worth debating? <span>Optional</span><textarea maxLength={400} value={rationale} onChange={e => setRationale(e.target.value)} placeholder="What makes this a question people might see differently?" /></label><div className="form-note"><ShieldCheck size={15} /> <Show when="signed-out">Anonymous: 1 question per day. Sign in to submit up to 4 per day.</Show><Show when="signed-in">Signed in: up to 4 questions per day. All questions are reviewed before publication.</Show></div><button className="form-submit" type="submit">{submitted ? "Submitted for review" : "Send for review"} <ArrowRight size={15} /></button></form></>;
     if (active === "/archive") return <><section className="subhero"><span className="eyebrow">THE RECORD</span><h1>Past editions.<br /><em>Still up for debate.</em></h1><p>Closed questions keep their results and their arguments. The conversation doesn’t expire.</p></section><div className="archive-card"><span className="eyebrow">DECEMBER 14 · EDITION 014</span>{polls.map(p => <button className="archive-row" key={p.slug} onClick={() => setPage(`/poll/${p.slug}`)}><span>{p.question}</span><span>FINAL RESULTS <ArrowRight size={14} /></span></button>)}</div></>;
     if (active === "/admin") return <AdminReviewDesk onNotify={tell} />;
-    const info: Record<string, [string, string, string]> = { "/about": ["ABOUT THIS OR THAT", "A place to take a side. And hear the other one.", "Four questions a day. Two sides to every story. No accounts, no pile-ons, no prize for being the loudest. We think disagreement gets more interesting when you get curious about why someone sees it differently."], "/rules": ["COMMUNITY RULES", "Make your point. Leave room for theirs.", "Be curious, not cruel. Critique ideas, not people. Don’t post personal information, threats, spam, or hateful content. Report content that crosses the line. Votes are private until you choose to share them."], "/privacy": ["PRIVACY", "Anonymous means browser-bound.", "No account is required. An anonymous browser token helps enforce one vote per poll and connect your activity. Clearing browser data or changing devices can make your history unrecoverable. Do not submit private or identifying information in arguments."], "/guidelines": ["QUESTION & ARGUMENT GUIDELINES", "Good questions leave room for both sides.", "Ask one clear, open question. Avoid targeting private individuals or groups. Arguments should explain a reason, not just repeat a verdict. Question submissions are anonymous and reviewed before publication."], "/contact": ["CONTACT & MODERATION", "Something feel off? Let us know.", "For moderation appeals or product questions, email hello@thisorthat.example. Include the poll link and a brief description. Do not include sensitive personal information."], "/admin": ["EDITORIAL DESK", "A human still picks the four questions.", "The protected editorial review queue is not connected yet. Submissions are stored privately and are not shown publicly; configure editorial authentication and moderation workflows before inviting editors."], "/terms": ["TERMS OF SERVICE", "A few ground rules for the conversation.", "Use the product respectfully. You are responsible for content you submit. This or That is provided as an early product experience; poll examples and displayed counts may be illustrative and not represent live community results."] };
+    if (active === "/contact") return (
+      <>
+        <section className="subhero">
+          <span className="eyebrow">CONTACT &amp; MODERATION</span>
+          <h1>Something feel off?<br /><em>Let us know.</em></h1>
+          <p>Reach us directly at <a href="mailto:support@thisorthat.pratyushworks.tech">support@thisorthat.pratyushworks.tech</a> or send a message below.</p>
+        </section>
+        <form className="submit-form" onSubmit={async (e) => {
+          e.preventDefault();
+          setContactSending(true);
+          try {
+            const r = await fetch("/api/v1/contact", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email: contactEmail, subject: contactSubject, message: contactMessage }),
+            });
+            const d = (await r.json()) as ApiResponse;
+            if (!r.ok) throw new Error(d.error || "Could not send your message.");
+            setContactSent(true);
+            setContactEmail("");
+            setContactSubject("");
+            setContactMessage("");
+            tell("Message sent to support@thisorthat.pratyushworks.tech.");
+          } catch (err) {
+            tell(err instanceof Error ? err.message : "Could not send your message.");
+          } finally {
+            setContactSending(false);
+          }
+        }}>
+          <label>Your email <span>For replies</span>
+            <input type="email" required maxLength={160} value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} placeholder="you@example.com" />
+          </label>
+          <label>Subject <span>3–120 characters</span>
+            <input required minLength={3} maxLength={120} value={contactSubject} onChange={(e) => setContactSubject(e.target.value)} placeholder="Moderation appeal, bug report, or feedback" />
+          </label>
+          <label>Your concern <span>10–2000 characters</span>
+            <textarea required minLength={10} maxLength={2000} value={contactMessage} onChange={(e) => setContactMessage(e.target.value)} placeholder="Share the poll link or details so we can look into it…" />
+          </label>
+          <div className="form-note"><ShieldCheck size={15} /> Delivered to support@thisorthat.pratyushworks.tech</div>
+          <button className="form-submit" type="submit" disabled={contactSending}>
+            {contactSending ? "Sending…" : contactSent ? "Message sent" : "Send message"} <ArrowRight size={15} />
+          </button>
+        </form>
+      </>
+    );
+    const info: Record<string, [string, string, string]> = { "/about": ["ABOUT THIS OR THAT", "A place to take a side. And hear the other one.", "Four questions a day. Two sides to every story. No accounts, no pile-ons, no prize for being the loudest. We think disagreement gets more interesting when you get curious about why someone sees it differently."], "/rules": ["COMMUNITY RULES", "Make your point. Leave room for theirs.", "Be curious, not cruel. Critique ideas, not people. Don’t post personal information, threats, spam, or hateful content. Report content that crosses the line. Votes are private until you choose to share them."], "/privacy": ["PRIVACY", "Anonymous means browser-bound.", "No account is required. An anonymous browser token helps enforce one vote per poll and connect your activity. Clearing browser data or changing devices can make your history unrecoverable. Do not submit private or identifying information in arguments."], "/guidelines": ["QUESTION & ARGUMENT GUIDELINES", "Good questions leave room for both sides.", "Ask one clear, open question. Avoid targeting private individuals or groups. Arguments should explain a reason, not just repeat a verdict. Question submissions are anonymous and reviewed before publication."], "/terms": ["TERMS OF SERVICE", "A few ground rules for the conversation.", "Use the product respectfully. You are responsible for content you submit. This or That is provided as an early product experience; poll examples and displayed counts may be illustrative and not represent live community results."] };
     const [tag, title, body] = info[active] || info["/about"];
     return <section className="subhero info-page"><span className="eyebrow">{tag}</span><h1>{title}</h1><p>{body}</p><button className="hero-cta" onClick={() => setPage("/")}>Back to today <ArrowRight size={15} /></button></section>;
   };

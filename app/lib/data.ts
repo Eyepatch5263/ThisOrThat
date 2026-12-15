@@ -1,5 +1,3 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { drizzle } from "drizzle-orm/d1";
 import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import { and, asc, count, desc, eq, gte } from "drizzle-orm";
@@ -106,24 +104,13 @@ function createD1HttpDb(accountId: string, apiToken: string, databaseId: string)
 }
 
 export async function getDb(): Promise<BaseSQLiteDatabase<"async", unknown, typeof schema>> {
-  try {
-    const { env } = await getCloudflareContext({ async: true });
-    const dbBinding = (env as { this_or_that_db?: Parameters<typeof drizzle>[0] } | undefined)?.this_or_that_db;
-    if (dbBinding) {
-      return drizzle(dbBinding, { schema });
-    }
-  } catch {
-    // Not running in a Cloudflare Workers / OpenNext context (e.g., Vercel).
-  }
-
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   const apiToken = process.env.CLOUDFLARE_API_TOKEN;
   const databaseId = process.env.CLOUDFLARE_D1_DATABASE_ID || DEFAULT_D1_DATABASE_ID;
-  if (accountId && apiToken) {
-    return createD1HttpDb(accountId, apiToken, databaseId);
+  if (!accountId || !apiToken) {
+    throw new Error("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN must be set.");
   }
-
-  throw new Error("D1 binding unavailable and CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN are not set.");
+  return createD1HttpDb(accountId, apiToken, databaseId);
 }
 export async function getTotals(slug: string, edition: string) {
   const db = await getDb();

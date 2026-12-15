@@ -10,17 +10,12 @@
     "check": "tsc --noEmit",
     "format": "prettier --write .",
     "db:migrate": "wrangler d1 migrations apply this-or-that-db --local",
-    "preview:cf": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "deploy:cf": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
-    "upload:cf": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
-    "cf:typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply this-or-that-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply this-or-that-db --remote"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.15.0",
-    "@opennextjs/cloudflare": "^1.21.0",
     "drizzle-orm": "^0.45.4",
     "lucide-react": "^0.453.0",
     "next": "16.5.1",
