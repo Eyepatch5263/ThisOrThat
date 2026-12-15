@@ -1,6 +1,9 @@
 import { clerkMiddleware } from '@clerk/nextjs/server';
+import { getClerkKeys } from './app/lib/clerkConfig';
 
-export default clerkMiddleware();
+const { publishableKey, secretKey } = getClerkKeys();
+
+export default clerkMiddleware(() => {}, { publishableKey, secretKey });
 
 export const config = {
     matcher: [
