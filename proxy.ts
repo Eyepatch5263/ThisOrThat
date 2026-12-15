@@ -3,7 +3,10 @@ import { getClerkKeys } from './app/lib/clerkConfig';
 
 const { publishableKey, secretKey } = getClerkKeys();
 
-export default clerkMiddleware(() => {}, { publishableKey, secretKey });
+export default clerkMiddleware(
+  () => {},
+  process.env.CLERK_ENCRYPTION_KEY ? { publishableKey, secretKey } : { publishableKey },
+);
 
 export const config = {
     matcher: [
