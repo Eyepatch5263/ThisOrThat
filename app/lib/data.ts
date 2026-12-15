@@ -2,38 +2,103 @@ import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import { and, asc, count, desc, eq, gte, inArray } from "drizzle-orm";
 import * as schema from "../../drizzle/schema";
-import { argumentReactions, debateArguments, questionSubmissions, settleVotes } from "../../drizzle/schema";
+import { argumentReactions, debateArguments, questionSubmissions, settleVotes, todayQuestions } from "../../drizzle/schema";
 
-export async function getApprovedPolls() {
+export async function getTodayQuestions() {
+  const db = await getDb();
+  const rows = await db
+    .select()
+    .from(todayQuestions)
+    .where(eq(todayQuestions.active, true))
+    .orderBy(desc(todayQuestions.id))
+    .limit(4);
+  return rows.map((row, index) => ({
+    slug: `today-${row.id}`,
+    category: row.category,
+    eyebrow: `${String(index + 1).padStart(2, "0")} · TODAY’S EDITION`,
+    question: row.question,
+    description: row.description || "Where do you stand? Pick a side and make your case.",
+    yes: row.yesLabel,
+    no: row.noLabel,
+  }));
+}
+
+export async function listAllTodayQuestions() {
+  const db = await getDb();
+  return db.select().from(todayQuestions).orderBy(desc(todayQuestions.createdAt), desc(todayQuestions.id));
+}
+
+export async function addTodayQuestion(input: {
+  question: string;
+  category: string;
+  description: string;
+  yesLabel: string;
+  noLabel: string;
+}) {
+  const db = await getDb();
+  const [row] = await db
+    .insert(todayQuestions)
+    .values({
+      question: input.question,
+      category: input.category,
+      description: input.description || null,
+      yesLabel: input.yesLabel || "Yes",
+      noLabel: input.noLabel || "No",
+    })
+    .returning();
+  return row;
+}
+
+export async function setTodayQuestionActive(id: number, active: boolean) {
+  const db = await getDb();
+  const [row] = await db.update(todayQuestions).set({ active }).where(eq(todayQuestions.id, id)).returning();
+  return row ?? null;
+}
+
+export async function getCommunityPolls() {
   const db = await getDb();
   const rows = await db
     .select()
     .from(questionSubmissions)
     .where(eq(questionSubmissions.status, "approved"))
-    .orderBy(asc(questionSubmissions.id))
-    .limit(4);
+    .orderBy(desc(questionSubmissions.id));
   return rows.map((row, index) => ({
     slug: `submission-${row.id}`,
     category: row.category,
-    eyebrow: `${String(index + 1).padStart(2, "0")} · ${row.category.toUpperCase()}`,
+    eyebrow: `${String(index + 1).padStart(2, "0")} · COMMUNITY`,
     question: row.question,
-    description: row.rationale || "Where do you stand? Pick a side and make your case.",
+    description: row.rationale || "Community question — pick a side and join the debate.",
     yes: "Yes",
     no: "No",
   }));
 }
 
-export async function isApprovedPollSlug(slug: string) {
-  const match = /^submission-(\d+)$/.exec(slug);
-  if (!match) return false;
-  const id = Number(match[1]);
-  const db = await getDb();
-  const rows = await db
-    .select({ id: questionSubmissions.id })
-    .from(questionSubmissions)
-    .where(and(eq(questionSubmissions.id, id), eq(questionSubmissions.status, "approved")))
-    .limit(1);
-  return rows.length > 0;
+export async function isValidPollSlug(slug: string) {
+  const todayMatch = /^today-(\d+)$/.exec(slug);
+  if (todayMatch) {
+    const id = Number(todayMatch[1]);
+    const db = await getDb();
+    const rows = await db
+      .select({ id: todayQuestions.id })
+      .from(todayQuestions)
+      .where(and(eq(todayQuestions.id, id), eq(todayQuestions.active, true)))
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  const subMatch = /^submission-(\d+)$/.exec(slug);
+  if (subMatch) {
+    const id = Number(subMatch[1]);
+    const db = await getDb();
+    const rows = await db
+      .select({ id: questionSubmissions.id })
+      .from(questionSubmissions)
+      .where(and(eq(questionSubmissions.id, id), eq(questionSubmissions.status, "approved")))
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  return false;
 }
 
 export type ReactionType = "like" | "dislike";

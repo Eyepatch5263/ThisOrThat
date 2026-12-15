@@ -1,7 +1,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { addArgument, countTotalArguments, getArguments, isApprovedPollSlug, participantId, utcEdition } from "@app/lib/data";
+import { addArgument, countTotalArguments, getArguments, isValidPollSlug, participantId, utcEdition } from "@app/lib/data";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   const jar = await cookies();
   const viewerId = userId ? userId.slice(0, 36) : jar.get("st_participant")?.value;
   try {
-    if (!(await isApprovedPollSlug(slug))) return NextResponse.json({ error: "Poll not found." }, { status: 404 });
+    if (!(await isValidPollSlug(slug))) return NextResponse.json({ error: "Poll not found." }, { status: 404 });
     const items = await getArguments(slug, utcEdition(), viewerId);
     return NextResponse.json({ arguments: items });
   } catch (error) {
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
   const participant = userId ? userId.slice(0, 36) : participantId(existing);
 
   try {
-    if (!(await isApprovedPollSlug(body.slug))) return NextResponse.json({ error: "Poll not found." }, { status: 404 });
+    if (!(await isValidPollSlug(body.slug))) return NextResponse.json({ error: "Poll not found." }, { status: 404 });
     if (!userId && (await countTotalArguments(participant)) >= 1) {
       return NextResponse.json(
         { error: "Anonymous users can post 1 comment. Sign in to comment any number of times." },

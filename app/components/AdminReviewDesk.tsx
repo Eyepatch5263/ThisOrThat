@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Show, SignInButton, useAuth, useUser } from "@clerk/nextjs";
-import { Check, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { Check, Plus, RotateCcw, ShieldCheck, X } from "lucide-react";
 import ArcWork from "./Loader";
 
 type SubmissionStatus = "pending" | "approved" | "rejected";
@@ -14,6 +14,18 @@ type Submission = {
   status: SubmissionStatus;
   createdAt: string;
 };
+type TodayQuestion = {
+  id: number;
+  question: string;
+  category: string;
+  description: string | null;
+  yesLabel: string;
+  noLabel: string;
+  active: boolean;
+  createdAt: string;
+};
+
+const CATEGORIES = ["Relationships", "Food", "Entertainment", "Lifestyle", "Work", "Technology", "Social norms", "Education"];
 
 export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) => void }) {
   const { isSignedIn } = useAuth();
@@ -21,30 +33,45 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
   const isAuthorizedAdmin = Boolean(
     user?.emailAddresses.some((e) => e.emailAddress.toLowerCase() === "pratyushpragyey@gmail.com"),
   );
+
+  const [todayQuestions, setTodayQuestions] = useState<TodayQuestion[]>([]);
+  const [newQuestion, setNewQuestion] = useState("");
+  const [newCategory, setNewCategory] = useState("Relationships");
+  const [newDescription, setNewDescription] = useState("");
+  const [newYesLabel, setNewYesLabel] = useState("Yes");
+  const [newNoLabel, setNewNoLabel] = useState("No");
+  const [publishing, setPublishing] = useState(false);
+
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [filter, setFilter] = useState<"all" | SubmissionStatus>("pending");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
-  const loadSubmissions = useCallback(async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/v1/admin/submissions", { cache: "no-store" });
-      const data = (await res.json()) as { submissions?: Submission[]; error?: string };
-      if (!res.ok) throw new Error(data.error || "Could not load submissions.");
-      setSubmissions(data.submissions ?? []);
+      const [subRes, todayRes] = await Promise.all([
+        fetch("/api/v1/admin/submissions", { cache: "no-store" }),
+        fetch("/api/v1/admin/today-questions", { cache: "no-store" }),
+      ]);
+      const subData = (await subRes.json()) as { submissions?: Submission[]; error?: string };
+      const todayData = (await todayRes.json()) as { questions?: TodayQuestion[]; error?: string };
+      if (!subRes.ok) throw new Error(subData.error || "Could not load submissions.");
+      if (!todayRes.ok) throw new Error(todayData.error || "Could not load Today’s questions.");
+      setSubmissions(subData.submissions ?? []);
+      setTodayQuestions(todayData.questions ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load submissions.");
+      setError(err instanceof Error ? err.message : "Could not load admin data.");
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (isSignedIn && isAuthorizedAdmin) void loadSubmissions();
-  }, [isSignedIn, isAuthorizedAdmin, loadSubmissions]);
+    if (isSignedIn && isAuthorizedAdmin) void loadData();
+  }, [isSignedIn, isAuthorizedAdmin, loadData]);
 
   const counts = useMemo(() => ({
     all: submissions.length,
@@ -58,6 +85,52 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
     [submissions, filter],
   );
 
+  const publishToday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPublishing(true);
+    try {
+      const res = await fetch("/api/v1/admin/today-questions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: newQuestion,
+          category: newCategory,
+          description: newDescription,
+          yesLabel: newYesLabel,
+          noLabel: newNoLabel,
+        }),
+      });
+      const data = (await res.json()) as { question?: TodayQuestion; error?: string };
+      if (!res.ok || !data.question) throw new Error(data.error || "Could not publish question.");
+      setTodayQuestions((prev) => [data.question!, ...prev]);
+      setNewQuestion("");
+      setNewDescription("");
+      setNewYesLabel("Yes");
+      setNewNoLabel("No");
+      onNotify("Published to Today’s edition.");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Could not publish question.");
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const toggleTodayActive = async (id: number, active: boolean) => {
+    try {
+      const res = await fetch(`/api/v1/admin/today-questions/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active }),
+      });
+      const data = (await res.json()) as { question?: TodayQuestion; error?: string };
+      if (!res.ok || !data.question) throw new Error(data.error || "Update failed.");
+      setTodayQuestions((prev) => prev.map((q) => (q.id === id ? data.question! : q)));
+      onNotify(active ? "Question restored to Today." : "Question archived from Today.");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Could not update question.");
+    }
+  };
+
   const updateStatus = async (id: number, status: SubmissionStatus) => {
     setUpdatingId(id);
     try {
@@ -69,7 +142,7 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
       const data = (await res.json()) as { submission?: Submission; error?: string };
       if (!res.ok || !data.submission) throw new Error(data.error || "Update failed.");
       setSubmissions((prev) => prev.map((item) => (item.id === id ? data.submission! : item)));
-      onNotify(`Submission marked ${status}.`);
+      onNotify(`Community submission marked ${status}.`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Could not update submission.");
     } finally {
@@ -81,13 +154,13 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
     <>
       <section className="subhero">
         <span className="eyebrow">EDITORIAL DESK</span>
-        <h1>Review community<br /><em>submissions.</em></h1>
-        <p>Approve strong questions for future editions or reject off-topic entries.</p>
+        <h1>Publish Today &amp; review<br /><em>Community.</em></h1>
+        <p>Only admins can publish questions to Today. Approved user submissions appear in the Community section.</p>
       </section>
 
       <Show when="signed-out">
         <div className="admin-card">
-          <div className="form-note"><ShieldCheck size={16} /> Sign in with an authorized account to review submitted questions.</div>
+          <div className="form-note"><ShieldCheck size={16} /> Sign in with an authorized account to manage Today and review Community submissions.</div>
           <SignInButton mode="modal">
             <button className="hero-cta">Sign in to review</button>
           </SignInButton>
@@ -101,68 +174,119 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
           </div>
         ) : (
           <>
-        <div className="discover-toolbar">
-          <div className="filter-chips">
-            {(["pending", "approved", "rejected", "all"] as const).map((tab) => (
-              <button
-                key={tab}
-                className={filter === tab ? "active" : ""}
-                onClick={() => setFilter(tab)}
-              >
-                {tab[0].toUpperCase() + tab.slice(1)} ({counts[tab]})
+            <form className="submit-form" onSubmit={(e) => void publishToday(e)}>
+              <span className="eyebrow">TODAY’S EDITION (ADMIN ONLY)</span>
+              <h2 style={{ margin: "6px 0 18px" }}>Publish a Today question</h2>
+              <label>Question <span>12–140 characters</span>
+                <input required minLength={12} maxLength={140} value={newQuestion} onChange={(e) => setNewQuestion(e.target.value)} placeholder="Should couples share their phone passwords?" />
+              </label>
+              <label>Category
+                <select value={newCategory} onChange={(e) => setNewCategory(e.target.value)}>
+                  {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+                </select>
+              </label>
+              <label>Description <span>Optional</span>
+                <textarea maxLength={400} value={newDescription} onChange={(e) => setNewDescription(e.target.value)} placeholder="Brief context for voters…" />
+              </label>
+              <div className="choices" style={{ marginBottom: "16px" }}>
+                <label style={{ margin: 0 }}>YES label
+                  <input maxLength={80} value={newYesLabel} onChange={(e) => setNewYesLabel(e.target.value)} placeholder="Yes" />
+                </label>
+                <label style={{ margin: 0 }}>NO label
+                  <input maxLength={80} value={newNoLabel} onChange={(e) => setNewNoLabel(e.target.value)} placeholder="No" />
+                </label>
+              </div>
+              <button className="form-submit" type="submit" disabled={publishing}>
+                <Plus size={15} /> {publishing ? "Publishing…" : "Publish to Today"}
               </button>
-            ))}
-          </div>
-          <button className="sort-button" onClick={() => void loadSubmissions()} disabled={loading}>
-            {loading ? "Refreshing…" : "Refresh"}
-          </button>
-        </div>
+            </form>
 
-        {error && <div className="admin-card"><p>{error}</p></div>}
-
-        {loading && submissions.length === 0 && (
-          <div className="loader-box">
-            <ArcWork size={64} color="#e65e36" label="Loading submissions" />
-            <span>Loading submissions…</span>
-          </div>
-        )}
-
-        {!error && !loading && visible.length === 0 && (
-          <div className="admin-card"><p>No {filter === "all" ? "" : `${filter} `}submissions yet.</p></div>
-        )}
-
-        <div className="admin-list">
-          {visible.map((item) => (
-            <article className="admin-item" key={item.id}>
-              <div className="admin-item-meta">
-                <span className="eyebrow">{item.category.toUpperCase()}</span>
-                <span className={`status-pill status-${item.status}`}>{item.status.toUpperCase()}</span>
+            {todayQuestions.length > 0 && (
+              <div className="admin-list" style={{ marginBottom: "36px" }}>
+                <span className="eyebrow">PUBLISHED TODAY QUESTIONS</span>
+                {todayQuestions.map((q) => (
+                  <article className="admin-item" key={`today-${q.id}`}>
+                    <div className="admin-item-meta">
+                      <span className="eyebrow">{q.category.toUpperCase()}</span>
+                      <span className={`status-pill ${q.active ? "status-approved" : "status-rejected"}`}>
+                        {q.active ? "LIVE IN TODAY" : "ARCHIVED"}
+                      </span>
+                    </div>
+                    <h3>{q.question}</h3>
+                    {q.description && <p className="admin-rationale">{q.description}</p>}
+                    <div className="admin-item-foot">
+                      <small>YES: {q.yesLabel} · NO: {q.noLabel}</small>
+                      <button className="admin-btn" onClick={() => void toggleTodayActive(q.id, !q.active)}>
+                        {q.active ? "Archive" : "Restore"}
+                      </button>
+                    </div>
+                  </article>
+                ))}
               </div>
-              <h3>{item.question}</h3>
-              {item.rationale && <p className="admin-rationale">{item.rationale}</p>}
-              <div className="admin-item-foot">
-                <small>{new Date(item.createdAt).toLocaleString()}</small>
-                <div className="admin-actions">
-                  {item.status !== "approved" && (
-                    <button className="admin-btn approve" disabled={updatingId === item.id} onClick={() => void updateStatus(item.id, "approved")}>
-                      <Check size={14} /> Approve
-                    </button>
-                  )}
-                  {item.status !== "rejected" && (
-                    <button className="admin-btn reject" disabled={updatingId === item.id} onClick={() => void updateStatus(item.id, "rejected")}>
-                      <X size={14} /> Reject
-                    </button>
-                  )}
-                  {item.status !== "pending" && (
-                    <button className="admin-btn" disabled={updatingId === item.id} onClick={() => void updateStatus(item.id, "pending")}>
-                      <RotateCcw size={14} /> Pending
-                    </button>
-                  )}
-                </div>
+            )}
+
+            <div className="discover-toolbar">
+              <div className="filter-chips">
+                {(["pending", "approved", "rejected", "all"] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    className={filter === tab ? "active" : ""}
+                    onClick={() => setFilter(tab)}
+                  >
+                    {tab[0].toUpperCase() + tab.slice(1)} ({counts[tab]})
+                  </button>
+                ))}
               </div>
-            </article>
-          ))}
-        </div>
+              <button className="sort-button" onClick={() => void loadData()} disabled={loading}>
+                {loading ? "Refreshing…" : "Refresh"}
+              </button>
+            </div>
+
+            {error && <div className="admin-card"><p>{error}</p></div>}
+
+            {loading && submissions.length === 0 && (
+              <div className="loader-box">
+                <ArcWork size={64} color="#e65e36" label="Loading submissions" />
+                <span>Loading submissions…</span>
+              </div>
+            )}
+
+            {!error && !loading && visible.length === 0 && (
+              <div className="admin-card"><p>No {filter === "all" ? "" : `${filter} `}community submissions yet.</p></div>
+            )}
+
+            <div className="admin-list">
+              {visible.map((item) => (
+                <article className="admin-item" key={item.id}>
+                  <div className="admin-item-meta">
+                    <span className="eyebrow">{item.category.toUpperCase()}</span>
+                    <span className={`status-pill status-${item.status}`}>{item.status.toUpperCase()}</span>
+                  </div>
+                  <h3>{item.question}</h3>
+                  {item.rationale && <p className="admin-rationale">{item.rationale}</p>}
+                  <div className="admin-item-foot">
+                    <small>{new Date(item.createdAt).toLocaleString()}</small>
+                    <div className="admin-actions">
+                      {item.status !== "approved" && (
+                        <button className="admin-btn approve" disabled={updatingId === item.id} onClick={() => void updateStatus(item.id, "approved")}>
+                          <Check size={14} /> Approve to Community
+                        </button>
+                      )}
+                      {item.status !== "rejected" && (
+                        <button className="admin-btn reject" disabled={updatingId === item.id} onClick={() => void updateStatus(item.id, "rejected")}>
+                          <X size={14} /> Reject
+                        </button>
+                      )}
+                      {item.status !== "pending" && (
+                        <button className="admin-btn" disabled={updatingId === item.id} onClick={() => void updateStatus(item.id, "pending")}>
+                          <RotateCcw size={14} /> Pending
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
           </>
         )}
       </Show>

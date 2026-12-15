@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { settleVotes } from "../../../../drizzle/schema";
-import { getDb, getParticipantVote, getTotals, isApprovedPollSlug, participantId, utcEdition } from "@app/lib/data";
+import { getDb, getParticipantVote, getTotals, isValidPollSlug, participantId, utcEdition } from "@app/lib/data";
 export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null) as { slug?: string; option?: string } | null;
@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   const existing = jar.get("st_participant")?.value;
   const participant = participantId(existing);
   try {
-    if (!(await isApprovedPollSlug(body.slug))) return NextResponse.json({ error: "Poll not found." }, { status: 404 });
+    if (!(await isValidPollSlug(body.slug))) return NextResponse.json({ error: "Poll not found." }, { status: 404 });
     const db = await getDb();
     const inserted = await db.insert(settleVotes).values({ editionDate: edition, pollSlug: body.slug!, participantId: participant, optionKey: body.option as "yes" | "no" }).onConflictDoNothing().returning({ id: settleVotes.id });
     const vote = inserted.length ? body.option as "yes" | "no" : await getParticipantVote(body.slug!, edition, participant);
