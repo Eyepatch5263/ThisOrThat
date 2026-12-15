@@ -50,6 +50,7 @@ export default function Home({ initialPath = "/" }: { initialPath?: string }) {
   const setPage = (path: string) => { window.history.pushState({}, "", path); setActive(path); document.title = path === "/" ? "This or That — What’s your take?" : `${path.split("/").filter(Boolean).at(-1)?.replaceAll("-", " ") || "This or That"} · This or That`; setMenu(false); window.scrollTo({ top: 0, behavior: "smooth" }); };
   const selected = polls.find(p => active === `/poll/${p.slug}`) || polls[0];
   useEffect(() => {
+    ``
     if (!selected?.slug || !active.startsWith("/poll/")) return;
     fetch(`/api/v1/arguments?slug=${encodeURIComponent(selected.slug)}`, { cache: "no-store" })
       .then((r) => (r.ok ? (r.json() as Promise<ApiResponse>) : Promise.resolve(null)))
@@ -147,7 +148,6 @@ export default function Home({ initialPath = "/" }: { initialPath?: string }) {
           <label>Your concern <span>10–2000 characters</span>
             <textarea required minLength={10} maxLength={2000} value={contactMessage} onChange={(e) => setContactMessage(e.target.value)} placeholder="Share the poll link or details so we can look into it…" />
           </label>
-          <div className="form-note"><ShieldCheck size={15} /> Delivered to support@thisorthat.pratyushworks.tech</div>
           <button className="form-submit" type="submit" disabled={contactSending}>
             {contactSending ? "Sending…" : contactSent ? "Message sent" : "Send message"} <ArrowRight size={15} />
           </button>
