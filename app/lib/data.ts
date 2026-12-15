@@ -1,8 +1,8 @@
 import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
-import { and, asc, count, desc, eq, gte } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray } from "drizzle-orm";
 import * as schema from "../../drizzle/schema";
-import { debateArguments, questionSubmissions, settleVotes } from "../../drizzle/schema";
+import { argumentReactions, debateArguments, questionSubmissions, settleVotes } from "../../drizzle/schema";
 
 export async function getApprovedPolls() {
   const db = await getDb();
@@ -36,7 +36,9 @@ export async function isApprovedPollSlug(slug: string) {
   return rows.length > 0;
 }
 
-export async function getArguments(slug: string, edition: string) {
+export type ReactionType = "like" | "dislike";
+
+export async function getArguments(slug: string, edition: string, viewerParticipantId?: string) {
   const db = await getDb();
   const rows = await db
     .select({
@@ -48,13 +50,90 @@ export async function getArguments(slug: string, edition: string) {
     .from(debateArguments)
     .where(and(eq(debateArguments.pollSlug, slug), eq(debateArguments.editionDate, edition)))
     .orderBy(desc(debateArguments.createdAt), desc(debateArguments.id));
-  return rows.map((row) => ({
-    id: row.id,
-    side: row.side,
-    content: row.content,
-    displayName: "Anonymous",
-    createdAt: row.createdAt.toISOString(),
-  }));
+
+  if (rows.length === 0) return [];
+
+  const ids = rows.map((r) => r.id);
+  const reactionCounts = await db
+    .select({
+      argumentId: argumentReactions.argumentId,
+      reaction: argumentReactions.reaction,
+      total: count(),
+    })
+    .from(argumentReactions)
+    .where(inArray(argumentReactions.argumentId, ids))
+    .groupBy(argumentReactions.argumentId, argumentReactions.reaction);
+
+  const countMap = new Map<number, { likes: number; dislikes: number }>();
+  for (const row of reactionCounts) {
+    const entry = countMap.get(row.argumentId) ?? { likes: 0, dislikes: 0 };
+    if (row.reaction === "like") entry.likes = Number(row.total || 0);
+    if (row.reaction === "dislike") entry.dislikes = Number(row.total || 0);
+    countMap.set(row.argumentId, entry);
+  }
+
+  const viewerMap = new Map<number, ReactionType>();
+  if (viewerParticipantId) {
+    const viewerRows = await db
+      .select({ argumentId: argumentReactions.argumentId, reaction: argumentReactions.reaction })
+      .from(argumentReactions)
+      .where(and(inArray(argumentReactions.argumentId, ids), eq(argumentReactions.participantId, viewerParticipantId)));
+    for (const row of viewerRows) {
+      viewerMap.set(row.argumentId, row.reaction);
+    }
+  }
+
+  return rows.map((row) => {
+    const counts = countMap.get(row.id) ?? { likes: 0, dislikes: 0 };
+    return {
+      id: row.id,
+      side: row.side,
+      content: row.content,
+      displayName: "Anonymous",
+      createdAt: row.createdAt.toISOString(),
+      likes: counts.likes,
+      dislikes: counts.dislikes,
+      userReaction: viewerMap.get(row.id) ?? null,
+    };
+  });
+}
+
+export async function toggleArgumentReaction(argumentId: number, participant: string, reaction: ReactionType) {
+  const db = await getDb();
+  const [target] = await db
+    .select({ id: debateArguments.id })
+    .from(debateArguments)
+    .where(eq(debateArguments.id, argumentId))
+    .limit(1);
+  if (!target) return null;
+
+  const [existing] = await db
+    .select({ id: argumentReactions.id, reaction: argumentReactions.reaction })
+    .from(argumentReactions)
+    .where(and(eq(argumentReactions.argumentId, argumentId), eq(argumentReactions.participantId, participant)))
+    .limit(1);
+
+  let userReaction: ReactionType | null = reaction;
+  if (existing) {
+    if (existing.reaction === reaction) {
+      await db.delete(argumentReactions).where(eq(argumentReactions.id, existing.id));
+      userReaction = null;
+    } else {
+      await db.update(argumentReactions).set({ reaction }).where(eq(argumentReactions.id, existing.id));
+    }
+  } else {
+    await db.insert(argumentReactions).values({ argumentId, participantId: participant, reaction });
+  }
+
+  const reactionCounts = await db
+    .select({ reaction: argumentReactions.reaction, total: count() })
+    .from(argumentReactions)
+    .where(eq(argumentReactions.argumentId, argumentId))
+    .groupBy(argumentReactions.reaction);
+
+  const likes = Number(reactionCounts.find((r) => r.reaction === "like")?.total || 0);
+  const dislikes = Number(reactionCounts.find((r) => r.reaction === "dislike")?.total || 0);
+  return { likes, dislikes, userReaction };
 }
 
 export function utcEdition() { return new Date().toISOString().slice(0, 10); }

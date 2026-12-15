@@ -8,9 +8,17 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const slug = new URL(request.url).searchParams.get("slug")?.trim() || "";
   if (!slug) return NextResponse.json({ error: "Poll slug is required." }, { status: 400 });
+  let userId: string | null = null;
+  try {
+    userId = (await auth()).userId;
+  } catch {
+    userId = null;
+  }
+  const jar = await cookies();
+  const viewerId = userId ? userId.slice(0, 36) : jar.get("st_participant")?.value;
   try {
     if (!(await isApprovedPollSlug(slug))) return NextResponse.json({ error: "Poll not found." }, { status: 404 });
-    const items = await getArguments(slug, utcEdition());
+    const items = await getArguments(slug, utcEdition(), viewerId);
     return NextResponse.json({ arguments: items });
   } catch (error) {
     console.error("Argument read failed:", error instanceof Error ? error.name : "unknown");
@@ -53,6 +61,9 @@ export async function POST(request: Request) {
           content,
           displayName: userId ? "Member" : "Anonymous",
           createdAt: argument.createdAt.toISOString(),
+          likes: 0,
+          dislikes: 0,
+          userReaction: null,
         },
       },
       { status: 201 },

@@ -4,9 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Show, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
 import AdminReviewDesk from "./AdminReviewDesk";
 import ArcWork from "./Loader";
-import { ArrowDown, ArrowRight, ArrowUpRight, Check, ChevronDown, Clock3, Flame, Menu, MessageCircle, Plus, Share2, ShieldCheck, Sparkles, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUpRight, Check, ChevronDown, Clock3, Flame, Menu, MessageCircle, Plus, Share2, ShieldCheck, Sparkles, ThumbsDown, ThumbsUp, X } from "lucide-react";
 
-type DebateArgument = { id: number; side: "yes" | "no"; content: string; displayName: string; createdAt: string };
+type DebateArgument = { id: number; side: "yes" | "no"; content: string; displayName: string; createdAt: string; likes: number; dislikes: number; userReaction: "like" | "dislike" | null };
 type ApiResponse = { polls?: Poll[]; votedCount?: number; error?: string; poll?: Partial<Poll>; arguments?: DebateArgument[]; argument?: DebateArgument };
 type Poll = { slug: string; category: string; eyebrow: string; question: string; description: string; yes: string; no: string; closesIn: string; votes?: number; yesPct?: number; hasVoted?: boolean; vote?: "yes" | "no"; closed?: boolean };
 const nav = [{ label: "Today", href: "/" }, { label: "Debates", href: "/debates" }, { label: "Friends", href: "/friends" }, { label: "My activity", href: "/activity" }];
@@ -79,6 +79,52 @@ export default function Home({ initialPath = "/" }: { initialPath?: string }) {
     finally { setLoading(null); }
   };
   const share = async (path: string) => { try { await navigator.clipboard.writeText(`${location.origin}${path}`); tell("Link copied. Send it to someone who disagrees."); } catch { tell("Your share link is ready to copy from the address bar."); } };
+  const reactToArgument = async (slug: string, argumentId: number, reaction: "like" | "dislike") => {
+    const previousItem = (argumentsBySlug[slug] ?? []).find((item) => item.id === argumentId);
+    if (!previousItem) return;
+
+    const prevReaction = previousItem.userReaction;
+    const nextReaction = prevReaction === reaction ? null : reaction;
+    const nextLikes = Math.max(
+      0,
+      previousItem.likes + (nextReaction === "like" ? 1 : 0) - (prevReaction === "like" ? 1 : 0),
+    );
+    const nextDislikes = Math.max(
+      0,
+      previousItem.dislikes + (nextReaction === "dislike" ? 1 : 0) - (prevReaction === "dislike" ? 1 : 0),
+    );
+
+    setArgumentsBySlug((prev) => ({
+      ...prev,
+      [slug]: (prev[slug] ?? []).map((item) =>
+        item.id === argumentId ? { ...item, likes: nextLikes, dislikes: nextDislikes, userReaction: nextReaction } : item,
+      ),
+    }));
+
+    try {
+      const r = await fetch(`/api/v1/arguments/${argumentId}/reaction`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reaction }),
+      });
+      const d = (await r.json()) as { likes?: number; dislikes?: number; userReaction?: "like" | "dislike" | null; error?: string };
+      if (!r.ok) throw new Error(d.error || "Could not save reaction.");
+      setArgumentsBySlug((prev) => ({
+        ...prev,
+        [slug]: (prev[slug] ?? []).map((item) =>
+          item.id === argumentId
+            ? { ...item, likes: d.likes ?? item.likes, dislikes: d.dislikes ?? item.dislikes, userReaction: d.userReaction ?? null }
+            : item,
+        ),
+      }));
+    } catch (e) {
+      setArgumentsBySlug((prev) => ({
+        ...prev,
+        [slug]: (prev[slug] ?? []).map((item) => (item.id === argumentId ? previousItem : item)),
+      }));
+      tell(e instanceof Error ? e.message : "Could not save reaction.");
+    }
+  };
   const pollCard = (poll: Poll, index: number, featured = false) => <article className={`poll-card ${featured ? "featured" : ""}`} key={poll.slug}>
     <div className="poll-top"><span className="eyebrow">{poll.eyebrow || `${String(index + 1).padStart(2, "0")} · ${poll.category.toUpperCase()}`}</span><span className="timer"><Clock3 size={13} />{poll.closesIn} left</span></div>
     <button className="question-link" onClick={() => setPage(`/poll/${poll.slug}`)}>{poll.question}<ArrowUpRight size={18} /></button>
@@ -103,7 +149,7 @@ export default function Home({ initialPath = "/" }: { initialPath?: string }) {
   const debateRows = polls.map((p, i) => <div className="debate-row" key={p.slug}><span className="debate-index">{String(i + 1).padStart(2, "0")}</span><div><span className="eyebrow">{p.category.toUpperCase()}</span><button onClick={() => setPage(`/poll/${p.slug}`)}>{p.question}</button><small>{(p.votes ?? 0).toLocaleString()} votes</small></div><div className="mini-split"><span>Y</span><div><i style={{ width: `${p.yesPct ?? 50}%` }} /></div><span>N</span></div><ArrowUpRight size={17} /></div>);
 
   const activeArguments = selected ? (argumentsBySlug[selected.slug] ?? []).filter((a) => a.side === argumentSide) : [];
-  const detail = selected ? <><div className="detail-head"><button className="back-link" onClick={() => setPage("/")}>← Today’s edition</button><span className="eyebrow">TODAY’S QUESTION · {selected.category.toUpperCase()}</span><h1>{selected.question}</h1><p>{selected.description}</p><span className="detail-expiry"><Clock3 size={14} /> Closes in {selected.closesIn}</span><div className="detail-votes">{selected.hasVoted || localVotes[selected.slug] ? <div className="detail-results"><h3>Here’s where the internet stands<span>.</span></h3><p>Your vote is locked. Thanks for weighing in.</p><div className="result-bar"><span style={{ width: `${selected.yesPct ?? 50}%` }} /></div><div className="result-labels"><span>YES · {selected.yesPct ?? 50}%</span><span>NO · {100 - (selected.yesPct ?? 50)}%</span></div></div> : <><span className="eyebrow">CHOOSE YOUR SIDE</span><div className="choices large"><button className="choice yes" onClick={() => vote(selected, "yes")}><span className="choice-mark">Y</span><span><b>YES</b><small>{selected.yes}</small></span><ArrowRight /></button><button className="choice no" onClick={() => vote(selected, "no")}><span className="choice-mark">N</span><span><b>NO</b><small>{selected.no}</small></span><ArrowRight /></button></div><p className="privacy-note"><ShieldCheck size={13} /> Results unlock after your vote. No take-backs.</p></>}</div><div className="share-line"><button onClick={() => share(`/poll/${selected.slug}`)}><Share2 size={15} /> Share this question</button><span>Challenge a friend to vote before you reveal your answer.</span><button onClick={() => setPage(`/challenge/${selected.slug}`)}>Challenge <ArrowRight size={14} /></button></div></div><section className="debate-section"><div className="debate-title"><span className="eyebrow">THE DEBATE</span><h2>Make your case<span>.</span></h2><p>You can argue either side—even if it isn’t the one you voted for.</p></div><div className="debate-tabs"><button className={argumentSide === "yes" ? "tab-yes" : ""} onClick={() => setArgumentSide("yes")}>YES SIDE</button><button className={argumentSide === "no" ? "tab-yes" : ""} onClick={() => setArgumentSide("no")}>NO SIDE</button><select value={sort} onChange={e => setSort(e.target.value)}><option>Trending</option><option>Newest</option></select></div><div className="arguments-grid">{loadingArgs && !(argumentsBySlug[selected.slug]?.length) ? <div className="loader-box"><ArcWork size={48} color="#e65e36" label="Loading arguments" /><span>Loading arguments…</span></div> : activeArguments.length === 0 ? <div className="argument-card"><p>No arguments on the {argumentSide.toUpperCase()} side yet. Be the first to add yours below.</p></div> : activeArguments.map((a) => <div className="argument-card" key={a.id}><div className={`argument-meta ${a.side === "no" ? "no-meta" : ""}`}><b>{a.side.toUpperCase()} SIDE</b><span>{new Date(a.createdAt).toLocaleDateString()} · {a.displayName.toUpperCase()}</span></div><p>{a.content}</p></div>)}</div><div className="write-argument"><span className="eyebrow">ADD YOUR VOICE ({argumentSide.toUpperCase()} SIDE)</span><textarea maxLength={500} value={argument} onChange={e => setArgument(e.target.value)} placeholder={`Make a thoughtful argument for the ${argumentSide.toUpperCase()} side…`} /><div><span>{argument.length}/500 · <Show when="signed-out">Anonymous: 1 comment total. Sign in to comment anytime.</Show><Show when="signed-in">Keep it kind and on point.</Show></span><button disabled={argument.trim().length < 8} onClick={async () => { try { const r = await fetch("/api/v1/arguments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug: selected.slug, side: argumentSide, content: argument }) }); const d = await r.json() as ApiResponse; if (!r.ok || !d.argument) throw new Error(d.error || "Could not post"); setArgumentsBySlug((prev) => ({ ...prev, [selected.slug]: [d.argument!, ...(prev[selected.slug] ?? [])] })); setSubmitted(true); setArgument(""); tell("Your argument is in the conversation.") } catch (e) { tell(e instanceof Error ? e.message : "Could not post argument.") } }}>{submitted ? "Submitted" : "Post your argument"} <ArrowRight size={15} /></button></div></div></section></> : <div className="detail-head"><button className="back-link" onClick={() => setPage("/")}>← Today’s edition</button>{pollsLoaded ? <p>Poll not found.</p> : <div className="loader-box"><ArcWork size={72} color="#e65e36" label="Loading poll" /><span>Loading poll…</span></div>}</div>;
+  const detail = selected ? <><div className="detail-head"><button className="back-link" onClick={() => setPage("/")}>← Today’s edition</button><span className="eyebrow">TODAY’S QUESTION · {selected.category.toUpperCase()}</span><h1>{selected.question}</h1><p>{selected.description}</p><span className="detail-expiry"><Clock3 size={14} /> Closes in {selected.closesIn}</span><div className="detail-votes">{selected.hasVoted || localVotes[selected.slug] ? <div className="detail-results"><h3>Here’s where the internet stands<span>.</span></h3><p>Your vote is locked. Thanks for weighing in.</p><div className="result-bar"><span style={{ width: `${selected.yesPct ?? 50}%` }} /></div><div className="result-labels"><span>YES · {selected.yesPct ?? 50}%</span><span>NO · {100 - (selected.yesPct ?? 50)}%</span></div></div> : <><span className="eyebrow">CHOOSE YOUR SIDE</span><div className="choices large"><button className="choice yes" onClick={() => vote(selected, "yes")}><span className="choice-mark">Y</span><span><b>YES</b><small>{selected.yes}</small></span><ArrowRight /></button><button className="choice no" onClick={() => vote(selected, "no")}><span className="choice-mark">N</span><span><b>NO</b><small>{selected.no}</small></span><ArrowRight /></button></div><p className="privacy-note"><ShieldCheck size={13} /> Results unlock after your vote. No take-backs.</p></>}</div><div className="share-line"><button onClick={() => share(`/poll/${selected.slug}`)}><Share2 size={15} /> Share this question</button><span>Challenge a friend to vote before you reveal your answer.</span><button onClick={() => setPage(`/challenge/${selected.slug}`)}>Challenge <ArrowRight size={14} /></button></div></div><section className="debate-section"><div className="debate-title"><span className="eyebrow">THE DEBATE</span><h2>Make your case<span>.</span></h2><p>You can argue either side—even if it isn’t the one you voted for.</p></div><div className="debate-tabs"><button className={argumentSide === "yes" ? "tab-yes" : ""} onClick={() => setArgumentSide("yes")}>YES SIDE</button><button className={argumentSide === "no" ? "tab-yes" : ""} onClick={() => setArgumentSide("no")}>NO SIDE</button><select value={sort} onChange={e => setSort(e.target.value)}><option>Trending</option><option>Newest</option></select></div><div className="arguments-grid">{loadingArgs && !(argumentsBySlug[selected.slug]?.length) ? <div className="loader-box"><ArcWork size={48} color="#e65e36" label="Loading arguments" /><span>Loading arguments…</span></div> : activeArguments.length === 0 ? <div className="argument-card"><p>No arguments on the {argumentSide.toUpperCase()} side yet. Be the first to add yours below.</p></div> : activeArguments.map((a) => <div className="argument-card" key={a.id}><div className={`argument-meta ${a.side === "no" ? "no-meta" : ""}`}><b>{a.side.toUpperCase()} SIDE</b><span>{new Date(a.createdAt).toLocaleDateString()} · {a.displayName.toUpperCase()}</span></div><p>{a.content}</p><div className="argument-reactions"><button className={a.userReaction === "like" ? "reaction-active like" : ""} onClick={() => void reactToArgument(selected.slug, a.id, "like")}><ThumbsUp size={13} /> {a.likes ?? 0}</button><button className={a.userReaction === "dislike" ? "reaction-active dislike" : ""} onClick={() => void reactToArgument(selected.slug, a.id, "dislike")}><ThumbsDown size={13} /> {a.dislikes ?? 0}</button></div></div>)}</div><div className="write-argument"><span className="eyebrow">ADD YOUR VOICE ({argumentSide.toUpperCase()} SIDE)</span><textarea maxLength={500} value={argument} onChange={e => setArgument(e.target.value)} placeholder={`Make a thoughtful argument for the ${argumentSide.toUpperCase()} side…`} /><div><span>{argument.length}/500 · <Show when="signed-out">Anonymous: 1 comment total. Sign in to comment anytime.</Show><Show when="signed-in">Keep it kind and on point.</Show></span><button disabled={argument.trim().length < 8} onClick={async () => { try { const r = await fetch("/api/v1/arguments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug: selected.slug, side: argumentSide, content: argument }) }); const d = await r.json() as ApiResponse; if (!r.ok || !d.argument) throw new Error(d.error || "Could not post"); setArgumentsBySlug((prev) => ({ ...prev, [selected.slug]: [d.argument!, ...(prev[selected.slug] ?? [])] })); setSubmitted(true); setArgument(""); tell("Your argument is in the conversation.") } catch (e) { tell(e instanceof Error ? e.message : "Could not post argument.") } }}>{submitted ? "Submitted" : "Post your argument"} <ArrowRight size={15} /></button></div></div></section></> : <div className="detail-head"><button className="back-link" onClick={() => setPage("/")}>← Today’s edition</button>{pollsLoaded ? <p>Poll not found.</p> : <div className="loader-box"><ArcWork size={72} color="#e65e36" label="Loading poll" /><span>Loading poll…</span></div>}</div>;
 
   const contentForPage = () => {
     if (active === "/" || active.startsWith("/poll/")) return active === "/" ? home : detail;
