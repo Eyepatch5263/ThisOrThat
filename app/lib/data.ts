@@ -108,8 +108,9 @@ function createD1HttpDb(accountId: string, apiToken: string, databaseId: string)
 export async function getDb(): Promise<BaseSQLiteDatabase<"async", unknown, typeof schema>> {
   try {
     const { env } = await getCloudflareContext({ async: true });
-    if (env?.this_or_that_db) {
-      return drizzle(env.this_or_that_db, { schema });
+    const dbBinding = (env as { this_or_that_db?: Parameters<typeof drizzle>[0] } | undefined)?.this_or_that_db;
+    if (dbBinding) {
+      return drizzle(dbBinding, { schema });
     }
   } catch {
     // Not running in a Cloudflare Workers / OpenNext context (e.g., Vercel).
