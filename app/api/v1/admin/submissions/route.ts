@@ -1,0 +1,25 @@
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@app/lib/adminAuth";
+import { listSubmissions, type SubmissionStatus } from "@app/lib/data";
+
+export const dynamic = "force-dynamic";
+
+const validStatuses = new Set<SubmissionStatus>(["pending", "approved", "rejected"]);
+
+export async function GET(request: Request) {
+  const admin = await requireAdmin();
+  if (admin.error) return admin.error;
+
+  const statusParam = new URL(request.url).searchParams.get("status");
+  const status = statusParam && validStatuses.has(statusParam as SubmissionStatus)
+    ? (statusParam as SubmissionStatus)
+    : undefined;
+
+  try {
+    const submissions = await listSubmissions(status);
+    return NextResponse.json({ submissions });
+  } catch (error) {
+    console.error("Admin submissions read failed:", error instanceof Error ? error.name : "unknown");
+    return NextResponse.json({ error: "Could not load submissions." }, { status: 503 });
+  }
+}

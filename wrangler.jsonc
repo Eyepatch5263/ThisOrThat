@@ -1,0 +1,27 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "this-or-that",
+	"main": ".open-next/worker.js",
+	"compatibility_date": "2025-04-01",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"assets": {
+		"directory": ".open-next/assets",
+		"binding": "ASSETS"
+	},
+	"services": [
+		{
+			"binding": "WORKER_SELF_REFERENCE",
+			"service": "this-or-that"
+		}
+	],
+	"d1_databases": [
+		{
+			"binding": "this_or_that_db",
+			"database_name": "this-or-that-db",
+			"database_id": "f6ce8d79-6c41-4e63-9bd8-fae9459ecf59",
+			"remote": true
+		}
+	]
+}

@@ -1,0 +1,43 @@
+{
+  "name": "settlethis",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "next dev --hostname 0.0.0.0 --port ${PORT:-3000}",
+    "build": "next build",
+    "start": "next start --hostname 0.0.0.0 --port ${PORT:-3000}",
+    "check": "tsc --noEmit",
+    "format": "prettier --write .",
+    "db:migrate": "wrangler d1 migrations apply this-or-that-db --local",
+    "preview:cf": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "deploy:cf": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "upload:cf": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
+    "cf:typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply this-or-that-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply this-or-that-db --remote"
+  },
+  "dependencies": {
+    "@clerk/nextjs": "^7.15.0",
+    "@opennextjs/cloudflare": "^1.21.0",
+    "drizzle-orm": "^0.45.4",
+    "lucide-react": "^0.453.0",
+    "next": "16.5.1",
+    "react": "^19.2.1",
+    "react-dom": "^19.2.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^24.7.0",
+    "@types/react": "^19.2.1",
+    "@types/react-dom": "^19.2.1",
+    "drizzle-kit": "^0.31.11",
+    "postcss": "^8.4.47",
+    "prettier": "^3.6.2",
+    "tailwindcss": "^4.1.14",
+    "typescript": "5.9.3",
+    "wrangler": "^4.173.1"
+  },
+  "packageManager": "pnpm@10.18.0"
+}
