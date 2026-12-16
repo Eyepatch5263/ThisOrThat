@@ -4,6 +4,16 @@ import { and, asc, count, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import * as schema from "../../drizzle/schema";
 import { argumentReactions, debateArguments, platformVisitors, questionSubmissions, settleVotes, todayQuestions } from "../../drizzle/schema";
 
+function buildTodaySlug(question: string, editionDate = utcEdition()) {
+  const name =
+    question
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 75) || "question";
+  return `${editionDate}_${name}`.slice(0, 96);
+}
+
 export async function archiveExpiredTodayQuestions() {
   const db = await getDb();
   const todayStart = new Date(`${utcEdition()}T00:00:00.000Z`);
@@ -24,7 +34,7 @@ export async function getTodayQuestions() {
     .orderBy(desc(todayQuestions.id))
     .limit(4);
   return rows.map((row, index) => ({
-    slug: `today-${row.id}`,
+    slug: row.slug || buildTodaySlug(row.question, row.createdAt.toISOString().slice(0, 10)),
     category: row.category,
     eyebrow: `${String(index + 1).padStart(2, "0")} · TODAY’S EDITION`,
     question: row.question,
@@ -40,7 +50,7 @@ export async function listAllTodayQuestions() {
   const rows = await db.select().from(todayQuestions).orderBy(desc(todayQuestions.createdAt), desc(todayQuestions.id));
   if (rows.length === 0) return [];
 
-  const slugs = rows.map((r) => `today-${r.id}`);
+  const slugs = rows.map((r) => r.slug || buildTodaySlug(r.question, r.createdAt.toISOString().slice(0, 10)));
   const voteRows = await db
     .select({
       pollSlug: settleVotes.pollSlug,
@@ -60,8 +70,9 @@ export async function listAllTodayQuestions() {
   }
 
   return rows.map((r) => {
-    const counts = countMap.get(`today-${r.id}`) ?? { yesVotes: 0, noVotes: 0 };
-    return { ...r, yesVotes: counts.yesVotes, noVotes: counts.noVotes };
+    const slug = r.slug || buildTodaySlug(r.question, r.createdAt.toISOString().slice(0, 10));
+    const counts = countMap.get(slug) ?? { yesVotes: 0, noVotes: 0 };
+    return { ...r, slug, yesVotes: counts.yesVotes, noVotes: counts.noVotes };
   });
 }
 
@@ -73,9 +84,20 @@ export async function addTodayQuestion(input: {
   noLabel: string;
 }) {
   const db = await getDb();
+  let slug = buildTodaySlug(input.question);
+  const existing = await db
+    .select({ id: todayQuestions.id })
+    .from(todayQuestions)
+    .where(eq(todayQuestions.slug, slug))
+    .limit(1);
+  if (existing.length > 0) {
+    slug = `${slug.slice(0, 91)}-${Date.now().toString(36).slice(-4)}`;
+  }
+
   const [row] = await db
     .insert(todayQuestions)
     .values({
+      slug,
       question: input.question,
       category: input.category,
       description: input.description || null,
@@ -88,9 +110,23 @@ export async function addTodayQuestion(input: {
 
 export async function setTodayQuestionActive(id: number, active: boolean) {
   const db = await getDb();
+  if (active) {
+    const [existing] = await db
+      .select({ question: todayQuestions.question })
+      .from(todayQuestions)
+      .where(eq(todayQuestions.id, id))
+      .limit(1);
+    if (!existing) return null;
+    const [row] = await db
+      .update(todayQuestions)
+      .set({ active: true, createdAt: new Date(), slug: buildTodaySlug(existing.question) })
+      .where(eq(todayQuestions.id, id))
+      .returning();
+    return row ?? null;
+  }
   const [row] = await db
     .update(todayQuestions)
-    .set(active ? { active: true, createdAt: new Date() } : { active: false })
+    .set({ active: false })
     .where(eq(todayQuestions.id, id))
     .returning();
   return row ?? null;
@@ -141,9 +177,12 @@ async function deletePollData(db: BaseSQLiteDatabase<"async", unknown, typeof sc
 
 export async function deleteTodayQuestion(id: number) {
   const db = await getDb();
-  const [deleted] = await db.delete(todayQuestions).where(eq(todayQuestions.id, id)).returning({ id: todayQuestions.id });
+  const [deleted] = await db
+    .delete(todayQuestions)
+    .where(eq(todayQuestions.id, id))
+    .returning({ id: todayQuestions.id, slug: todayQuestions.slug, question: todayQuestions.question, createdAt: todayQuestions.createdAt });
   if (!deleted) return false;
-  await deletePollData(db, `today-${id}`);
+  await deletePollData(db, deleted.slug || buildTodaySlug(deleted.question, deleted.createdAt.toISOString().slice(0, 10)));
   return true;
 }
 
@@ -155,34 +194,38 @@ export async function deleteCommunitySubmission(id: number) {
   return true;
 }
 
-export async function isValidPollSlug(slug: string) {
-  const todayMatch = /^today-(\d+)$/.exec(slug);
-  if (todayMatch) {
-    const id = Number(todayMatch[1]);
-    const db = await getDb();
-    const todayStart = new Date(`${utcEdition()}T00:00:00.000Z`);
-    const rows = await db
-      .select({ id: todayQuestions.id })
-      .from(todayQuestions)
-      .where(and(eq(todayQuestions.id, id), eq(todayQuestions.active, true), gte(todayQuestions.createdAt, todayStart)))
-      .limit(1);
-    return rows.length > 0;
+export async function resolveValidPollSlug(slug: string): Promise<string | null> {
+  const db = await getDb();
+  const todayStart = new Date(`${utcEdition()}T00:00:00.000Z`);
+
+  const todayRows = await db
+    .select({ id: todayQuestions.id, slug: todayQuestions.slug, question: todayQuestions.question, createdAt: todayQuestions.createdAt })
+    .from(todayQuestions)
+    .where(and(eq(todayQuestions.active, true), gte(todayQuestions.createdAt, todayStart)));
+
+  for (const row of todayRows) {
+    const canonical = row.slug || buildTodaySlug(row.question, row.createdAt.toISOString().slice(0, 10));
+    if (slug === canonical || slug === `today-${row.id}`) {
+      return canonical;
+    }
   }
 
   const subMatch = /^submission-(\d+)$/.exec(slug);
   if (subMatch) {
     const id = Number(subMatch[1]);
-    const db = await getDb();
-    const todayStart = new Date(`${utcEdition()}T00:00:00.000Z`);
     const rows = await db
       .select({ id: questionSubmissions.id })
       .from(questionSubmissions)
       .where(and(eq(questionSubmissions.id, id), eq(questionSubmissions.status, "approved"), gte(questionSubmissions.createdAt, todayStart)))
       .limit(1);
-    return rows.length > 0;
+    if (rows.length > 0) return slug;
   }
 
-  return false;
+  return null;
+}
+
+export async function isValidPollSlug(slug: string) {
+  return (await resolveValidPollSlug(slug)) !== null;
 }
 
 export type ReactionType = "like" | "dislike";
@@ -397,13 +440,14 @@ export async function updateSubmissionStatus(id: number, status: SubmissionStatu
 
 export async function recordVisitor(visitorId: string) {
   const db = await getDb();
-  await db
-    .insert(platformVisitors)
-    .values({ visitorId })
-    .onConflictDoUpdate({
-      target: platformVisitors.visitorId,
-      set: { lastSeenAt: new Date() },
-    });
+  const [updated] = await db
+    .update(platformVisitors)
+    .set({ lastSeenAt: new Date() })
+    .where(eq(platformVisitors.visitorId, visitorId))
+    .returning({ id: platformVisitors.id });
+  if (updated) return;
+
+  await db.insert(platformVisitors).values({ visitorId }).onConflictDoNothing();
 }
 
 export async function getAdminStats() {

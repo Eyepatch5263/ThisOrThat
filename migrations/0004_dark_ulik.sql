@@ -1,0 +1,1 @@
+ALTER TABLE `today_questions` ADD `slug` text(96);

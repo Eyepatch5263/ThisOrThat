@@ -2,7 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { settleVotes } from "../../../../drizzle/schema";
-import { getDb, getParticipantVote, getTotals, isValidPollSlug, participantId, utcEdition } from "@app/lib/data";
+import { getDb, getParticipantVote, getTotals, participantId, resolveValidPollSlug, utcEdition } from "@app/lib/data";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +29,8 @@ export async function POST(request: Request) {
   const participant = userId ? userId.slice(0, 36) : participantId(existing);
 
   try {
-    if (!(await isValidPollSlug(body.slug))) {
+    const canonicalSlug = await resolveValidPollSlug(body.slug);
+    if (!canonicalSlug) {
       return NextResponse.json({ error: "Poll not found." }, { status: 404 });
     }
     const db = await getDb();
@@ -37,7 +38,7 @@ export async function POST(request: Request) {
       .insert(settleVotes)
       .values({
         editionDate: edition,
-        pollSlug: body.slug,
+        pollSlug: canonicalSlug,
         participantId: participant,
         optionKey: body.option as "yes" | "no",
       })
@@ -46,8 +47,8 @@ export async function POST(request: Request) {
 
     const vote = inserted.length
       ? (body.option as "yes" | "no")
-      : await getParticipantVote(body.slug, edition, participant);
-    const results = await getTotals(body.slug, edition);
+      : await getParticipantVote(canonicalSlug, edition, participant);
+    const results = await getTotals(canonicalSlug, edition);
     const response = NextResponse.json({
       success: true,
       alreadyVoted: !inserted.length,
