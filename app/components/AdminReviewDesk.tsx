@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Show, SignInButton, useAuth, useUser } from "@clerk/nextjs";
-import { Check, Plus, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { Check, Plus, RotateCcw, ShieldCheck, Trash2, X } from "lucide-react";
 import ArcWork from "./Loader";
 
-type SubmissionStatus = "pending" | "approved" | "rejected";
+type SubmissionStatus = "pending" | "approved" | "rejected" | "archived";
 type Submission = {
   id: number;
   question: string;
@@ -77,6 +77,7 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
     all: submissions.length,
     pending: submissions.filter((s) => s.status === "pending").length,
     approved: submissions.filter((s) => s.status === "approved").length,
+    archived: submissions.filter((s) => s.status === "archived").length,
     rejected: submissions.filter((s) => s.status === "rejected").length,
   }), [submissions]);
 
@@ -150,6 +151,33 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
     }
   };
 
+  const deleteToday = async (id: number) => {
+    try {
+      const res = await fetch(`/api/v1/admin/today-questions/${id}`, { method: "DELETE" });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error || "Delete failed.");
+      setTodayQuestions((prev) => prev.filter((q) => q.id !== id));
+      onNotify("Today question and its votes deleted.");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Could not delete question.");
+    }
+  };
+
+  const deleteSubmission = async (id: number) => {
+    setUpdatingId(id);
+    try {
+      const res = await fetch(`/api/v1/admin/submissions/${id}`, { method: "DELETE" });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error || "Delete failed.");
+      setSubmissions((prev) => prev.filter((item) => item.id !== id));
+      onNotify("Community question and its votes deleted.");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Could not delete submission.");
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   return (
     <>
       <section className="subhero">
@@ -216,9 +244,14 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
                     {q.description && <p className="admin-rationale">{q.description}</p>}
                     <div className="admin-item-foot">
                       <small>YES: {q.yesLabel} · NO: {q.noLabel}</small>
-                      <button className="admin-btn" onClick={() => void toggleTodayActive(q.id, !q.active)}>
-                        {q.active ? "Archive" : "Restore"}
-                      </button>
+                      <div className="admin-actions">
+                        <button className="admin-btn" onClick={() => void toggleTodayActive(q.id, !q.active)}>
+                          {q.active ? "Archive" : "Restore"}
+                        </button>
+                        <button className="admin-btn reject" onClick={() => void deleteToday(q.id)}>
+                          <Trash2 size={14} /> Delete
+                        </button>
+                      </div>
                     </div>
                   </article>
                 ))}
@@ -227,7 +260,7 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
 
             <div className="discover-toolbar">
               <div className="filter-chips">
-                {(["pending", "approved", "rejected", "all"] as const).map((tab) => (
+                {(["pending", "approved", "archived", "rejected", "all"] as const).map((tab) => (
                   <button
                     key={tab}
                     className={filter === tab ? "active" : ""}
@@ -282,6 +315,9 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
                           <RotateCcw size={14} /> Pending
                         </button>
                       )}
+                      <button className="admin-btn reject" disabled={updatingId === item.id} onClick={() => void deleteSubmission(item.id)}>
+                        <Trash2 size={14} /> Delete
+                      </button>
                     </div>
                   </div>
                 </article>

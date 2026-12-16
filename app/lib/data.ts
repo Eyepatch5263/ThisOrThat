@@ -71,12 +71,23 @@ export async function setTodayQuestionActive(id: number, active: boolean) {
   return row ?? null;
 }
 
-export async function getCommunityPolls() {
+export async function archiveExpiredCommunityQuestions() {
   const db = await getDb();
+  const todayStart = new Date(`${utcEdition()}T00:00:00.000Z`);
+  await db
+    .update(questionSubmissions)
+    .set({ status: "archived" })
+    .where(and(eq(questionSubmissions.status, "approved"), lt(questionSubmissions.createdAt, todayStart)));
+}
+
+export async function getCommunityPolls() {
+  await archiveExpiredCommunityQuestions();
+  const db = await getDb();
+  const todayStart = new Date(`${utcEdition()}T00:00:00.000Z`);
   const rows = await db
     .select()
     .from(questionSubmissions)
-    .where(eq(questionSubmissions.status, "approved"))
+    .where(and(eq(questionSubmissions.status, "approved"), gte(questionSubmissions.createdAt, todayStart)))
     .orderBy(desc(questionSubmissions.id));
   return rows.map((row, index) => ({
     slug: `submission-${row.id}`,
@@ -87,6 +98,36 @@ export async function getCommunityPolls() {
     yes: "Yes",
     no: "No",
   }));
+}
+
+async function deletePollData(db: BaseSQLiteDatabase<"async", unknown, typeof schema>, pollSlug: string) {
+  const args = await db
+    .select({ id: debateArguments.id })
+    .from(debateArguments)
+    .where(eq(debateArguments.pollSlug, pollSlug));
+  if (args.length > 0) {
+    await db
+      .delete(argumentReactions)
+      .where(inArray(argumentReactions.argumentId, args.map((a) => a.id)));
+  }
+  await db.delete(debateArguments).where(eq(debateArguments.pollSlug, pollSlug));
+  await db.delete(settleVotes).where(eq(settleVotes.pollSlug, pollSlug));
+}
+
+export async function deleteTodayQuestion(id: number) {
+  const db = await getDb();
+  const [deleted] = await db.delete(todayQuestions).where(eq(todayQuestions.id, id)).returning({ id: todayQuestions.id });
+  if (!deleted) return false;
+  await deletePollData(db, `today-${id}`);
+  return true;
+}
+
+export async function deleteCommunitySubmission(id: number) {
+  const db = await getDb();
+  const [deleted] = await db.delete(questionSubmissions).where(eq(questionSubmissions.id, id)).returning({ id: questionSubmissions.id });
+  if (!deleted) return false;
+  await deletePollData(db, `submission-${id}`);
+  return true;
 }
 
 export async function isValidPollSlug(slug: string) {
@@ -107,10 +148,11 @@ export async function isValidPollSlug(slug: string) {
   if (subMatch) {
     const id = Number(subMatch[1]);
     const db = await getDb();
+    const todayStart = new Date(`${utcEdition()}T00:00:00.000Z`);
     const rows = await db
       .select({ id: questionSubmissions.id })
       .from(questionSubmissions)
-      .where(and(eq(questionSubmissions.id, id), eq(questionSubmissions.status, "approved")))
+      .where(and(eq(questionSubmissions.id, id), eq(questionSubmissions.status, "approved"), gte(questionSubmissions.createdAt, todayStart)))
       .limit(1);
     return rows.length > 0;
   }
@@ -310,8 +352,9 @@ export async function addSubmission(input: { participant: string; question: stri
   const [row] = await db.insert(questionSubmissions).values({ participantId: input.participant, question: input.question, category: input.category, rationale: input.rationale || null }).returning({ id: questionSubmissions.id });
   return row;
 }
-export type SubmissionStatus = "pending" | "approved" | "rejected";
+export type SubmissionStatus = "pending" | "approved" | "rejected" | "archived";
 export async function listSubmissions(status?: SubmissionStatus) {
+  await archiveExpiredCommunityQuestions();
   const db = await getDb();
   const query = db.select().from(questionSubmissions);
   return (status ? query.where(eq(questionSubmissions.status, status)) : query)
@@ -319,6 +362,10 @@ export async function listSubmissions(status?: SubmissionStatus) {
 }
 export async function updateSubmissionStatus(id: number, status: SubmissionStatus) {
   const db = await getDb();
-  const [row] = await db.update(questionSubmissions).set({ status }).where(eq(questionSubmissions.id, id)).returning();
+  const [row] = await db
+    .update(questionSubmissions)
+    .set(status === "approved" ? { status, createdAt: new Date() } : { status })
+    .where(eq(questionSubmissions.id, id))
+    .returning();
   return row ?? null;
 }

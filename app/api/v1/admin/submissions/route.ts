@@ -4,7 +4,7 @@ import { listSubmissions, type SubmissionStatus } from "@app/lib/data";
 
 export const dynamic = "force-dynamic";
 
-const validStatuses = new Set<SubmissionStatus>(["pending", "approved", "rejected"]);
+const validStatuses = new Set<SubmissionStatus>(["pending", "approved", "rejected", "archived"]);
 
 export async function GET(request: Request) {
   const admin = await requireAdmin();
