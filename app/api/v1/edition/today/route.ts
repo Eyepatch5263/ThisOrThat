@@ -1,3 +1,4 @@
+import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getCommunityPolls, getParticipantVote, getTodayQuestions, getTotals, participantId, recordVisitor, utcEdition } from "@app/lib/data";
@@ -5,10 +6,19 @@ import { getCommunityPolls, getParticipantVote, getTodayQuestions, getTotals, pa
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  let userId: string | null = null;
+  try {
+    userId = (await auth()).userId;
+  } catch {
+    userId = null;
+  }
+
   const jar = await cookies();
   const current = jar.get("st_participant")?.value;
-  const participant = participantId(current);
+  const participant = userId ? userId.slice(0, 36) : participantId(current);
+  const canLookupVotes = Boolean(userId || current);
   const edition = utcEdition();
+
   try {
     const remaining = Math.max(0, new Date(new Date(`${edition}T00:00:00.000Z`).getTime() + 86_400_000).getTime() - Date.now());
     const closesIn = `${Math.floor(remaining / 3_600_000)}h ${Math.floor((remaining % 3_600_000) / 60_000)}m`;
@@ -22,7 +32,7 @@ export async function GET() {
     const hydrate = async (list: typeof rawToday) =>
       Promise.all(
         list.map(async (p) => {
-          const vote = current ? await getParticipantVote(p.slug, edition, participant) : undefined;
+          const vote = canLookupVotes ? await getParticipantVote(p.slug, edition, participant) : undefined;
           if (!vote && !closed) return { ...p, closesIn, hasVoted: false, closed: false };
           const results = await getTotals(p.slug, edition);
           return { ...p, ...results, closesIn, hasVoted: Boolean(vote), vote, closed };
@@ -36,7 +46,7 @@ export async function GET() {
       communityPolls,
       votedCount: polls.filter((p) => p.hasVoted).length,
     });
-    if (!current) {
+    if (!userId && !current) {
       response.cookies.set("st_participant", participant, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Show, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
+import { Show, SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
 import AdminReviewDesk from "./AdminReviewDesk";
 import ArcWork from "./Loader";
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, ChevronDown, Clock3, Flame, Menu, MessageCircle, Plus, Share2, ShieldCheck, Sparkles, ThumbsDown, ThumbsUp, X } from "lucide-react";
@@ -12,6 +12,7 @@ type Poll = { slug: string; category: string; eyebrow: string; question: string;
 const nav = [{ label: "Today", href: "/" }, { label: "Community", href: "/community" }, { label: "Debates", href: "/debates" }, { label: "Friends", href: "/friends" }, { label: "My activity", href: "/activity" }];
 
 export default function Home({ initialPath = "/" }: { initialPath?: string }) {
+  const { userId } = useAuth();
   const [active, setActive] = useState(initialPath);
   const [polls, setPolls] = useState<Poll[]>([]);
   const [communityPolls, setCommunityPolls] = useState<Poll[]>([]);
@@ -52,7 +53,7 @@ export default function Home({ initialPath = "/" }: { initialPath?: string }) {
         try { localStorage.setItem("this-or-that-votes", JSON.stringify(known)); } catch { }
       }
     }).catch(() => { }).finally(() => setPollsLoaded(true));
-  }, []);
+  }, [userId]);
 
   const allPolls = useMemo(() => [...polls, ...communityPolls], [polls, communityPolls]);
   const votedCount = useMemo(() => polls.filter(p => p.hasVoted || Boolean(localVotes[p.slug])).length, [polls, localVotes]);
