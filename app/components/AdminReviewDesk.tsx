@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Show, SignInButton, useAuth, useUser } from "@clerk/nextjs";
 import { Check, Plus, RotateCcw, ShieldCheck, Trash2, X } from "lucide-react";
 import ArcWork from "./Loader";
@@ -38,11 +39,11 @@ const CATEGORIES = ["Relationships", "Food", "Entertainment", "Lifestyle", "Work
 export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) => void }) {
   const { isSignedIn } = useAuth();
   const { user } = useUser();
+  const queryClient = useQueryClient();
   const isAuthorizedAdmin = Boolean(
     user?.emailAddresses.some((e) => e.emailAddress.toLowerCase() === "pratyushpragyey@gmail.com"),
   );
 
-  const [todayQuestions, setTodayQuestions] = useState<TodayQuestion[]>([]);
   const [newQuestion, setNewQuestion] = useState("");
   const [newCategory, setNewCategory] = useState("Relationships");
   const [newDescription, setNewDescription] = useState("");
@@ -50,17 +51,14 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
   const [newNoLabel, setNewNoLabel] = useState("No");
   const [publishing, setPublishing] = useState(false);
 
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [stats, setStats] = useState<AdminStats | null>(null);
   const [filter, setFilter] = useState<"all" | SubmissionStatus>("pending");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
+  const adminQueryKey = ["admin", "dashboard"] as const;
+  const adminQuery = useQuery({
+    queryKey: adminQueryKey,
+    enabled: Boolean(isSignedIn && isAuthorizedAdmin),
+    queryFn: async () => {
       const [subRes, todayRes] = await Promise.all([
         fetch("/api/v1/admin/submissions", { cache: "no-store" }),
         fetch("/api/v1/admin/today-questions", { cache: "no-store" }),
@@ -69,19 +67,20 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
       const todayData = (await todayRes.json()) as { questions?: TodayQuestion[]; error?: string };
       if (!subRes.ok) throw new Error(subData.error || "Could not load submissions.");
       if (!todayRes.ok) throw new Error(todayData.error || "Could not load Today’s questions.");
-      setSubmissions(subData.submissions ?? []);
-      if (subData.stats) setStats(subData.stats);
-      setTodayQuestions(todayData.questions ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load admin data.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      return {
+        submissions: subData.submissions ?? [],
+        stats: subData.stats ?? null,
+        todayQuestions: todayData.questions ?? [],
+      };
+    },
+  });
 
-  useEffect(() => {
-    if (isSignedIn && isAuthorizedAdmin) void loadData();
-  }, [isSignedIn, isAuthorizedAdmin, loadData]);
+  const submissions = adminQuery.data?.submissions ?? [];
+  const stats = adminQuery.data?.stats ?? null;
+  const todayQuestions = adminQuery.data?.todayQuestions ?? [];
+  const loading = adminQuery.isLoading || adminQuery.isFetching;
+  const error = adminQuery.error instanceof Error ? adminQuery.error.message : "";
+  const loadData = () => adminQuery.refetch();
 
   const counts = useMemo(() => ({
     all: submissions.length,
@@ -113,7 +112,10 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
       });
       const data = (await res.json()) as { question?: TodayQuestion; error?: string };
       if (!res.ok || !data.question) throw new Error(data.error || "Could not publish question.");
-      setTodayQuestions((prev) => [data.question!, ...prev]);
+      queryClient.setQueryData<{ submissions: Submission[]; stats: AdminStats | null; todayQuestions: TodayQuestion[] }>(adminQueryKey, (old) =>
+        old ? { ...old, todayQuestions: [data.question!, ...old.todayQuestions] } : old,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["edition", "today"] });
       setNewQuestion("");
       setNewDescription("");
       setNewYesLabel("Yes");
@@ -135,7 +137,10 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
       });
       const data = (await res.json()) as { question?: TodayQuestion; error?: string };
       if (!res.ok || !data.question) throw new Error(data.error || "Update failed.");
-      setTodayQuestions((prev) => prev.map((q) => (q.id === id ? data.question! : q)));
+      queryClient.setQueryData<{ submissions: Submission[]; stats: AdminStats | null; todayQuestions: TodayQuestion[] }>(adminQueryKey, (old) =>
+        old ? { ...old, todayQuestions: old.todayQuestions.map((q) => (q.id === id ? { ...q, ...data.question! } : q)) } : old,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["edition", "today"] });
       onNotify(active ? "Question restored to Today." : "Question archived from Today.");
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Could not update question.");
@@ -152,7 +157,10 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
       });
       const data = (await res.json()) as { submission?: Submission; error?: string };
       if (!res.ok || !data.submission) throw new Error(data.error || "Update failed.");
-      setSubmissions((prev) => prev.map((item) => (item.id === id ? data.submission! : item)));
+      queryClient.setQueryData<{ submissions: Submission[]; stats: AdminStats | null; todayQuestions: TodayQuestion[] }>(adminQueryKey, (old) =>
+        old ? { ...old, submissions: old.submissions.map((item) => (item.id === id ? data.submission! : item)) } : old,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["edition", "today"] });
       onNotify(`Community submission marked ${status}.`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Could not update submission.");
@@ -166,7 +174,10 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
       const res = await fetch(`/api/v1/admin/today-questions/${id}`, { method: "DELETE" });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error || "Delete failed.");
-      setTodayQuestions((prev) => prev.filter((q) => q.id !== id));
+      queryClient.setQueryData<{ submissions: Submission[]; stats: AdminStats | null; todayQuestions: TodayQuestion[] }>(adminQueryKey, (old) =>
+        old ? { ...old, todayQuestions: old.todayQuestions.filter((q) => q.id !== id) } : old,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["edition", "today"] });
       onNotify("Today question and its votes deleted.");
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Could not delete question.");
@@ -179,7 +190,10 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
       const res = await fetch(`/api/v1/admin/submissions/${id}`, { method: "DELETE" });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error || "Delete failed.");
-      setSubmissions((prev) => prev.filter((item) => item.id !== id));
+      queryClient.setQueryData<{ submissions: Submission[]; stats: AdminStats | null; todayQuestions: TodayQuestion[] }>(adminQueryKey, (old) =>
+        old ? { ...old, submissions: old.submissions.filter((item) => item.id !== id) } : old,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["edition", "today"] });
       onNotify("Community question and its votes deleted.");
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Could not delete submission.");

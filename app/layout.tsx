@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
+import QueryProvider from "./components/QueryProvider";
 import { getClerkKeys } from "./lib/clerkConfig";
 import "./globals.css";
 
@@ -19,7 +20,11 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   const { publishableKey } = getClerkKeys();
   return (
     <ClerkProvider publishableKey={publishableKey}>
-      <html lang="en"><body>{children}</body></html>
+      <html lang="en">
+        <body>
+          <QueryProvider>{children}</QueryProvider>
+        </body>
+      </html>
     </ClerkProvider>
   );
 }
