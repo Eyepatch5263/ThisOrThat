@@ -2,7 +2,7 @@ import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import { and, asc, count, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import * as schema from "../../drizzle/schema";
-import { argumentReactions, debateArguments, platformVisitors, questionSubmissions, settleVotes, todayQuestions } from "../../drizzle/schema";
+import { argumentReactions, community, debateArguments, platformVisitors, questionSubmissions, settleVotes, todayQuestions } from "../../drizzle/schema";
 
 function buildTodaySlug(question: string, editionDate = utcEdition()) {
   const name =
@@ -41,6 +41,7 @@ export async function getTodayQuestions() {
     description: row.description || "Where do you stand? Pick a side and make your case.",
     yes: row.yesLabel,
     no: row.noLabel,
+    section: "today" as const,
   }));
 }
 
@@ -139,25 +140,69 @@ export async function archiveExpiredCommunityQuestions() {
     .update(questionSubmissions)
     .set({ status: "archived" })
     .where(and(eq(questionSubmissions.status, "approved"), lt(questionSubmissions.createdAt, todayStart)));
+  await db
+    .update(community)
+    .set({ active: false })
+    .where(and(eq(community.active, true), lt(community.createdAt, todayStart)));
+}
+
+async function buildUniqueCommunitySlug(db: BaseSQLiteDatabase<"async", unknown, typeof schema>, question: string, submissionId: number) {
+  let slug = buildTodaySlug(question);
+  const existing = await db
+    .select({ id: community.id, submissionId: community.submissionId })
+    .from(community)
+    .where(eq(community.slug, slug))
+    .limit(1);
+  if (existing.length > 0 && existing[0].submissionId !== submissionId) {
+    slug = `${slug.slice(0, 91)}-${Date.now().toString(36).slice(-4)}`;
+  }
+  return slug;
 }
 
 export async function getCommunityPolls() {
   await archiveExpiredCommunityQuestions();
   const db = await getDb();
   const todayStart = new Date(`${utcEdition()}T00:00:00.000Z`);
-  const rows = await db
+
+  // Backfill any today-approved submissions that were approved before the community table existed.
+  const approvedSubs = await db
     .select()
     .from(questionSubmissions)
-    .where(and(eq(questionSubmissions.status, "approved"), gte(questionSubmissions.createdAt, todayStart)))
-    .orderBy(desc(questionSubmissions.id));
+    .where(and(eq(questionSubmissions.status, "approved"), gte(questionSubmissions.createdAt, todayStart)));
+  for (const sub of approvedSubs) {
+    const [found] = await db
+      .select({ id: community.id })
+      .from(community)
+      .where(eq(community.submissionId, sub.id))
+      .limit(1);
+    if (!found) {
+      const slug = await buildUniqueCommunitySlug(db, sub.question, sub.id);
+      await db.insert(community).values({
+        submissionId: sub.id,
+        slug,
+        question: sub.question,
+        category: sub.category,
+        description: sub.rationale,
+        active: true,
+        createdAt: sub.createdAt,
+      });
+    }
+  }
+
+  const rows = await db
+    .select()
+    .from(community)
+    .where(and(eq(community.active, true), gte(community.createdAt, todayStart)))
+    .orderBy(desc(community.id));
   return rows.map((row, index) => ({
-    slug: `submission-${row.id}`,
+    slug: row.slug,
     category: row.category,
     eyebrow: `${String(index + 1).padStart(2, "0")} · COMMUNITY`,
     question: row.question,
-    description: row.rationale || "Community question — pick a side and join the debate.",
+    description: row.description || "Community question — pick a side and join the debate.",
     yes: "Yes",
     no: "No",
+    section: "community" as const,
   }));
 }
 
@@ -188,8 +233,15 @@ export async function deleteTodayQuestion(id: number) {
 
 export async function deleteCommunitySubmission(id: number) {
   const db = await getDb();
+  const [deletedCommunity] = await db
+    .delete(community)
+    .where(eq(community.submissionId, id))
+    .returning({ slug: community.slug });
   const [deleted] = await db.delete(questionSubmissions).where(eq(questionSubmissions.id, id)).returning({ id: questionSubmissions.id });
-  if (!deleted) return false;
+  if (!deleted && !deletedCommunity) return false;
+  if (deletedCommunity?.slug) {
+    await deletePollData(db, deletedCommunity.slug);
+  }
   await deletePollData(db, `submission-${id}`);
   return true;
 }
@@ -210,15 +262,22 @@ export async function resolveValidPollSlug(slug: string): Promise<string | null>
     }
   }
 
+  const communityRows = await db
+    .select({ slug: community.slug })
+    .from(community)
+    .where(and(eq(community.slug, slug), eq(community.active, true), gte(community.createdAt, todayStart)))
+    .limit(1);
+  if (communityRows.length > 0) return communityRows[0].slug;
+
   const subMatch = /^submission-(\d+)$/.exec(slug);
   if (subMatch) {
     const id = Number(subMatch[1]);
-    const rows = await db
-      .select({ id: questionSubmissions.id })
-      .from(questionSubmissions)
-      .where(and(eq(questionSubmissions.id, id), eq(questionSubmissions.status, "approved"), gte(questionSubmissions.createdAt, todayStart)))
+    const [communityBySub] = await db
+      .select({ slug: community.slug })
+      .from(community)
+      .where(and(eq(community.submissionId, id), eq(community.active, true), gte(community.createdAt, todayStart)))
       .limit(1);
-    if (rows.length > 0) return slug;
+    if (communityBySub) return communityBySub.slug;
   }
 
   return null;
@@ -430,12 +489,49 @@ export async function listSubmissions(status?: SubmissionStatus) {
 }
 export async function updateSubmissionStatus(id: number, status: SubmissionStatus) {
   const db = await getDb();
+  const now = new Date();
   const [row] = await db
     .update(questionSubmissions)
-    .set(status === "approved" ? { status, createdAt: new Date() } : { status })
+    .set(status === "approved" ? { status, createdAt: now } : { status })
     .where(eq(questionSubmissions.id, id))
     .returning();
-  return row ?? null;
+  if (!row) return null;
+
+  if (status === "approved") {
+    const slug = await buildUniqueCommunitySlug(db, row.question, row.id);
+    const [existing] = await db
+      .select({ id: community.id })
+      .from(community)
+      .where(eq(community.submissionId, row.id))
+      .limit(1);
+    if (existing) {
+      await db
+        .update(community)
+        .set({
+          slug,
+          question: row.question,
+          category: row.category,
+          description: row.rationale,
+          active: true,
+          createdAt: now,
+        })
+        .where(eq(community.id, existing.id));
+    } else {
+      await db.insert(community).values({
+        submissionId: row.id,
+        slug,
+        question: row.question,
+        category: row.category,
+        description: row.rationale,
+        active: true,
+        createdAt: now,
+      });
+    }
+  } else {
+    await db.update(community).set({ active: false }).where(eq(community.submissionId, row.id));
+  }
+
+  return row;
 }
 
 export async function recordVisitor(visitorId: string) {

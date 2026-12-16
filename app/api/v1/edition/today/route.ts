@@ -29,7 +29,7 @@ export async function GET() {
       getCommunityPolls(),
       recordVisitor(participant).catch(() => {}),
     ]);
-    const hydrate = async (list: typeof rawToday) =>
+    const hydrate = async (list: Array<(typeof rawToday)[number] | (typeof rawCommunity)[number]>) =>
       Promise.all(
         list.map(async (p) => {
           const vote = canLookupVotes ? await getParticipantVote(p.slug, edition, participant) : undefined;
