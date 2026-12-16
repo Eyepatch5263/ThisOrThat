@@ -23,6 +23,14 @@ type TodayQuestion = {
   noLabel: string;
   active: boolean;
   createdAt: string;
+  yesVotes?: number;
+  noVotes?: number;
+};
+type AdminStats = {
+  uniqueVisitors: number;
+  todayYesVotes: number;
+  todayNoVotes: number;
+  todayTotalVotes: number;
 };
 
 const CATEGORIES = ["Relationships", "Food", "Entertainment", "Lifestyle", "Work", "Technology", "Social norms", "Education"];
@@ -43,6 +51,7 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
   const [publishing, setPublishing] = useState(false);
 
   const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [stats, setStats] = useState<AdminStats | null>(null);
   const [filter, setFilter] = useState<"all" | SubmissionStatus>("pending");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -56,11 +65,12 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
         fetch("/api/v1/admin/submissions", { cache: "no-store" }),
         fetch("/api/v1/admin/today-questions", { cache: "no-store" }),
       ]);
-      const subData = (await subRes.json()) as { submissions?: Submission[]; error?: string };
+      const subData = (await subRes.json()) as { submissions?: Submission[]; stats?: AdminStats; error?: string };
       const todayData = (await todayRes.json()) as { questions?: TodayQuestion[]; error?: string };
       if (!subRes.ok) throw new Error(subData.error || "Could not load submissions.");
       if (!todayRes.ok) throw new Error(todayData.error || "Could not load Today’s questions.");
       setSubmissions(subData.submissions ?? []);
+      if (subData.stats) setStats(subData.stats);
       setTodayQuestions(todayData.questions ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load admin data.");
@@ -202,6 +212,25 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
           </div>
         ) : (
           <>
+            {stats && (
+              <div className="activity-grid" style={{ marginBottom: "28px" }}>
+                <div className="activity-stat">
+                  <span className="eyebrow">UNIQUE VISITORS</span>
+                  <b>{stats.uniqueVisitors.toLocaleString()}</b>
+                  <small>all-time platform visitors</small>
+                </div>
+                <div className="activity-stat">
+                  <span className="eyebrow">TODAY’S TOTAL VOTES</span>
+                  <b>{stats.todayTotalVotes.toLocaleString()}</b>
+                  <small>across Today &amp; Community</small>
+                </div>
+                <div className="activity-stat">
+                  <span className="eyebrow">TODAY’S YES / NO SPLIT</span>
+                  <b>{stats.todayYesVotes.toLocaleString()} <i>·</i> {stats.todayNoVotes.toLocaleString()}</b>
+                  <small>YES votes · NO votes</small>
+                </div>
+              </div>
+            )}
             <form className="submit-form" onSubmit={(e) => void publishToday(e)}>
               <span className="eyebrow">TODAY’S EDITION (ADMIN ONLY)</span>
               <h2 style={{ margin: "6px 0 18px" }}>Publish a Today question</h2>
@@ -243,7 +272,9 @@ export default function AdminReviewDesk({ onNotify }: { onNotify: (msg: string) 
                     <h3>{q.question}</h3>
                     {q.description && <p className="admin-rationale">{q.description}</p>}
                     <div className="admin-item-foot">
-                      <small>YES: {q.yesLabel} · NO: {q.noLabel}</small>
+                      <small>
+                        Yes: {(q.yesVotes ?? 0).toLocaleString()} · No: {(q.noVotes ?? 0).toLocaleString()}
+                      </small>
                       <div className="admin-actions">
                         <button className="admin-btn" onClick={() => void toggleTodayActive(q.id, !q.active)}>
                           {q.active ? "Archive" : "Restore"}

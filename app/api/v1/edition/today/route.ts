@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { getCommunityPolls, getParticipantVote, getTodayQuestions, getTotals, participantId, utcEdition } from "@app/lib/data";
+import { getCommunityPolls, getParticipantVote, getTodayQuestions, getTotals, participantId, recordVisitor, utcEdition } from "@app/lib/data";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +14,11 @@ export async function GET() {
     const closesIn = `${Math.floor(remaining / 3_600_000)}h ${Math.floor((remaining % 3_600_000) / 60_000)}m`;
     const closed = new Date() >= new Date(new Date(`${edition}T00:00:00.000Z`).getTime() + 86_400_000);
 
-    const [rawToday, rawCommunity] = await Promise.all([getTodayQuestions(), getCommunityPolls()]);
+    const [rawToday, rawCommunity] = await Promise.all([
+      getTodayQuestions(),
+      getCommunityPolls(),
+      recordVisitor(participant).catch(() => {}),
+    ]);
     const hydrate = async (list: typeof rawToday) =>
       Promise.all(
         list.map(async (p) => {

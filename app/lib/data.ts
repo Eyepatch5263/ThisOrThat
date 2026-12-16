@@ -2,7 +2,7 @@ import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import { and, asc, count, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import * as schema from "../../drizzle/schema";
-import { argumentReactions, debateArguments, questionSubmissions, settleVotes, todayQuestions } from "../../drizzle/schema";
+import { argumentReactions, debateArguments, platformVisitors, questionSubmissions, settleVotes, todayQuestions } from "../../drizzle/schema";
 
 export async function archiveExpiredTodayQuestions() {
   const db = await getDb();
@@ -37,7 +37,32 @@ export async function getTodayQuestions() {
 export async function listAllTodayQuestions() {
   await archiveExpiredTodayQuestions();
   const db = await getDb();
-  return db.select().from(todayQuestions).orderBy(desc(todayQuestions.createdAt), desc(todayQuestions.id));
+  const rows = await db.select().from(todayQuestions).orderBy(desc(todayQuestions.createdAt), desc(todayQuestions.id));
+  if (rows.length === 0) return [];
+
+  const slugs = rows.map((r) => `today-${r.id}`);
+  const voteRows = await db
+    .select({
+      pollSlug: settleVotes.pollSlug,
+      optionKey: settleVotes.optionKey,
+      total: count(),
+    })
+    .from(settleVotes)
+    .where(inArray(settleVotes.pollSlug, slugs))
+    .groupBy(settleVotes.pollSlug, settleVotes.optionKey);
+
+  const countMap = new Map<string, { yesVotes: number; noVotes: number }>();
+  for (const v of voteRows) {
+    const entry = countMap.get(v.pollSlug) ?? { yesVotes: 0, noVotes: 0 };
+    if (v.optionKey === "yes") entry.yesVotes = Number(v.total || 0);
+    if (v.optionKey === "no") entry.noVotes = Number(v.total || 0);
+    countMap.set(v.pollSlug, entry);
+  }
+
+  return rows.map((r) => {
+    const counts = countMap.get(`today-${r.id}`) ?? { yesVotes: 0, noVotes: 0 };
+    return { ...r, yesVotes: counts.yesVotes, noVotes: counts.noVotes };
+  });
 }
 
 export async function addTodayQuestion(input: {
@@ -368,4 +393,36 @@ export async function updateSubmissionStatus(id: number, status: SubmissionStatu
     .where(eq(questionSubmissions.id, id))
     .returning();
   return row ?? null;
+}
+
+export async function recordVisitor(visitorId: string) {
+  const db = await getDb();
+  await db
+    .insert(platformVisitors)
+    .values({ visitorId })
+    .onConflictDoUpdate({
+      target: platformVisitors.visitorId,
+      set: { lastSeenAt: new Date() },
+    });
+}
+
+export async function getAdminStats() {
+  const db = await getDb();
+  const edition = utcEdition();
+  const [visitorRow] = await db.select({ total: count() }).from(platformVisitors);
+  const voteRows = await db
+    .select({ optionKey: settleVotes.optionKey, total: count() })
+    .from(settleVotes)
+    .where(eq(settleVotes.editionDate, edition))
+    .groupBy(settleVotes.optionKey);
+
+  const uniqueVisitors = Number(visitorRow?.total || 0);
+  const todayYesVotes = Number(voteRows.find((r) => r.optionKey === "yes")?.total || 0);
+  const todayNoVotes = Number(voteRows.find((r) => r.optionKey === "no")?.total || 0);
+  return {
+    uniqueVisitors,
+    todayYesVotes,
+    todayNoVotes,
+    todayTotalVotes: todayYesVotes + todayNoVotes,
+  };
 }
