@@ -77,17 +77,45 @@ export default function Home({ initialPath = "/" }: { initialPath?: string }) {
   const tell = (message: string) => { setToast(message); window.setTimeout(() => setToast(""), 2800); };
   const vote = async (poll: Poll, option: "yes" | "no") => {
     if (localVotes[poll.slug] || poll.hasVoted) { tell("Your vote is already locked in."); return; }
-    setLoading(poll.slug);
+
+    const prevLocalVotes = localVotes;
+    const prevTotal = poll.votes ?? 0;
+    const prevYesCount = Math.round(((poll.yesPct ?? 50) / 100) * prevTotal);
+    const nextTotal = prevTotal + 1;
+    const nextYesPct = Math.round(((prevYesCount + (option === "yes" ? 1 : 0)) * 100) / nextTotal);
+
+    const applyPollUpdate = (patch: Partial<Poll>) => {
+      setPolls((prev) => prev.map((p) => (p.slug === poll.slug ? { ...p, ...patch } : p)));
+      setCommunityPolls((prev) => prev.map((p) => (p.slug === poll.slug ? { ...p, ...patch } : p)));
+    };
+
+    applyPollUpdate({ votes: nextTotal, yesPct: nextYesPct, hasVoted: true, vote: option });
+    const optimisticLocal = { ...prevLocalVotes, [poll.slug]: option };
+    setLocalVotes(optimisticLocal);
+    try { localStorage.setItem("this-or-that-votes", JSON.stringify(optimisticLocal)); } catch { }
+    tell("Vote locked. Here’s where the internet stands.");
+
     try {
-      const response = await fetch("/api/v1/votes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug: poll.slug, option }) });
-      const data = await response.json() as ApiResponse;
+      const response = await fetch("/api/v1/votes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug: poll.slug, option }),
+      });
+      const data = (await response.json()) as ApiResponse;
       if (!response.ok) throw new Error(data.error || "Vote could not be recorded");
-      setPolls(prev => prev.map(p => p.slug === poll.slug ? { ...p, ...data.poll, hasVoted: true, vote: option } : p));
-      setCommunityPolls(prev => prev.map(p => p.slug === poll.slug ? { ...p, ...data.poll, hasVoted: true, vote: option } : p));
-      const next = { ...localVotes, [poll.slug]: option }; setLocalVotes(next); localStorage.setItem("this-or-that-votes", JSON.stringify(next)); setDailyCount(votedCount + 1);
-      tell("Vote locked. Here’s where the internet stands.");
-    } catch (e) { tell(e instanceof Error ? e.message : "Couldn’t save that vote. Try again."); }
-    finally { setLoading(null); }
+      const finalVote = data.poll?.vote ?? option;
+      applyPollUpdate({ ...data.poll, hasVoted: true, vote: finalVote });
+      if (finalVote !== option) {
+        const synced = { ...prevLocalVotes, [poll.slug]: finalVote };
+        setLocalVotes(synced);
+        try { localStorage.setItem("this-or-that-votes", JSON.stringify(synced)); } catch { }
+      }
+    } catch (e) {
+      applyPollUpdate({ votes: poll.votes, yesPct: poll.yesPct, hasVoted: poll.hasVoted, vote: poll.vote });
+      setLocalVotes(prevLocalVotes);
+      try { localStorage.setItem("this-or-that-votes", JSON.stringify(prevLocalVotes)); } catch { }
+      tell(e instanceof Error ? e.message : "Couldn’t save that vote. Try again.");
+    }
   };
   const share = async (path: string) => { try { await navigator.clipboard.writeText(`${location.origin}${path}`); tell("Link copied. Send it to someone who disagrees."); } catch { tell("Your share link is ready to copy from the address bar."); } };
   const reactToArgument = async (slug: string, argumentId: number, reaction: "like" | "dislike") => {
